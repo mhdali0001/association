@@ -13,6 +13,25 @@
     #revert-selected:disabled { opacity: .5; cursor: not-allowed; }
     .revert-all:hover { background: #be123c; }
     .member-rows td { vertical-align: top; }
+    .rv-cards { display: none; }
+    @media (max-width: 767px) {
+        /* شريط الأدوات: البحث بعرض كامل، والأزرار عمودان */
+        .rv-toolbar { display: grid; grid-template-columns: 1fr 1fr; }
+        .rv-toolbar form, .rv-toolbar .revert-all { grid-column: 1 / -1; }
+        .rv-toolbar > a, .rv-toolbar > button { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; text-align: center; white-space: nowrap; padding-inline: .5rem; font-size: .8rem; }
+        /* المستفيدون: بطاقات بدل الجدول */
+        .rv-table { display: none; }
+        .rv-cards { display: block; }
+        .rv-member { display: flex; gap: .75rem; padding: .9rem 1rem; border-bottom: 1px solid #f3f4f6; }
+        .rv-member:last-child { border-bottom: none; }
+        .rv-member input[type=checkbox] { width: 1.25rem; height: 1.25rem; margin-top: .15rem; flex: none; }
+        .rv-member-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+        .rv-values { display: grid; grid-template-columns: auto 1fr; gap: .15rem .6rem; margin-top: .5rem; font-size: .78rem; }
+        .rv-values dt { color: #9ca3af; }
+        .rv-values dd { margin: 0; color: #374151; }
+        .rv-values dd.now { font-weight: 700; color: #111827; }
+        .rv-field { grid-column: 1 / -1; font-weight: 700; color: #6b7280; margin-top: .25rem; }
+    }
 </style>
 @php
     $active    = ! $session->isReverted();
@@ -85,7 +104,7 @@
 </div>
 
 {{-- بحث وإجراءات --}}
-<div class="flex flex-wrap items-center gap-2 mb-3">
+<div class="rv-toolbar flex flex-wrap items-center gap-2 mb-3">
     <form method="GET" action="{{ route('bulk-revert.show', $session) }}" class="flex gap-2 flex-1 min-w-0">
         @if($status !== '')<input type="hidden" name="status" value="{{ $status }}">@endif
         <input type="text" name="q" value="{{ $search }}" placeholder="بحث بالاسم أو رقم الإضبارة…"
@@ -110,12 +129,12 @@
     @if($rows->isEmpty())
         <p class="text-center text-gray-400 text-sm py-16">لا يوجد مستفيدون مطابقون.</p>
     @else
-    <div class="overflow-x-auto">
+    <div class="overflow-x-auto rv-table">
         <table class="w-full text-sm member-rows">
             <thead>
                 <tr class="bg-gray-50/70 border-b border-gray-100">
                     <th class="px-4 py-3 w-10">
-                        @if($canRevert)<input type="checkbox" id="select-page" title="تحديد كل من يمكن إعادته في هذه الصفحة" class="rounded border-gray-300">@endif
+                        @if($canRevert)<input type="checkbox" title="تحديد كل من يمكن إعادته في هذه الصفحة" class="select-page rounded border-gray-300">@endif
                     </th>
                     <th class="text-right px-4 py-3 font-semibold text-gray-400 text-xs">الإضبارة</th>
                     <th class="text-right px-4 py-3 font-semibold text-gray-400 text-xs">المستفيد</th>
@@ -157,6 +176,43 @@
             </tbody>
         </table>
     </div>
+
+    {{-- الموبايل: بطاقة لكل مستفيد --}}
+    <div class="rv-cards">
+        @if($canRevert)
+        <label class="flex items-center gap-2 px-4 py-3 border-b border-gray-100 bg-gray-50 text-xs font-semibold text-gray-600">
+            <input type="checkbox" class="select-page rounded border-gray-300"> تحديد كل من يمكن إعادته في هذه الصفحة
+        </label>
+        @endif
+        @foreach($rows as $row)
+        <div class="rv-member">
+            @if($canRevert && $row['status'] === 'restore')
+                <input type="checkbox" class="row-select rounded border-gray-300" value="{{ $row['member_id'] }}">
+            @endif
+            <div class="flex-1 min-w-0">
+                <div class="rv-member-head">
+                    <div class="min-w-0">
+                        @if($row['status'] !== 'missing')
+                            <a href="{{ route('members.show', $row['member_id']) }}" class="font-semibold text-gray-800">{{ $row['name'] }}</a>
+                        @else
+                            <span class="text-gray-400">{{ $row['name'] }}</span>
+                        @endif
+                        <p class="text-xs text-gray-400">إضبارة {{ $row['dossier'] ?? '—' }}</p>
+                    </div>
+                    <span class="inline-flex shrink-0 text-xs font-bold px-2.5 py-1 rounded-full border {{ $statusStyles[$row['status']] ?? '' }}">{{ $labels[$row['status']] ?? $row['status'] }}</span>
+                </div>
+                <dl class="rv-values">
+                    @foreach($row['changes'] as $change)
+                        @if(count($row['changes']) > 1)<div class="rv-field">{{ $change['label'] }}</div>@endif
+                        <dt>قبل العملية</dt><dd>{{ $change['before'] }}</dd>
+                        <dt>بعد العملية</dt><dd>{{ $change['after'] ?? '—' }}</dd>
+                        <dt>الآن</dt><dd class="now">{{ $change['now'] }}</dd>
+                    @endforeach
+                </dl>
+            </div>
+        </div>
+        @endforeach
+    </div>
     @if($rows->hasPages())
     <div class="px-5 py-4 border-t border-gray-100">{{ $rows->links() }}</div>
     @endif
@@ -173,20 +229,27 @@
 @push('scripts')
 <script>
 (function () {
-    const boxes  = () => Array.from(document.querySelectorAll('.row-select'));
-    const button = document.getElementById('revert-selected');
-    const count  = document.getElementById('selected-count');
-    const page   = document.getElementById('select-page');
+    // الجدول (حاسوب) والبطاقات (موبايل) في الصفحة معاً، ويظهر أحدهما فقط: تُحسب مربعات الظاهر منهما
+    const visible = (el) => el.offsetParent !== null;
+    const boxes   = () => Array.from(document.querySelectorAll('.row-select')).filter(visible);
+    const button  = document.getElementById('revert-selected');
+    const count   = document.getElementById('selected-count');
+    const pages   = () => Array.from(document.querySelectorAll('.select-page')).filter(visible);
 
     function refresh() {
         const n = boxes().filter((b) => b.checked).length;
         count.textContent = n.toLocaleString('ar');
         button.disabled = n === 0;
-        if (page) page.checked = n > 0 && n === boxes().length;
+        pages().forEach((p) => { p.checked = n > 0 && n === boxes().length; });
     }
     document.addEventListener('change', (e) => {
-        if (e.target === page) boxes().forEach((b) => { b.checked = page.checked; });
-        if (e.target === page || e.target.classList.contains('row-select')) refresh();
+        if (e.target.classList.contains('select-page')) boxes().forEach((b) => { b.checked = e.target.checked; });
+        if (e.target.classList.contains('select-page') || e.target.classList.contains('row-select')) refresh();
+    });
+    // عند تغيير حجم الشاشة (تدوير الهاتف) يبدأ التحديد من جديد على ما ظهر
+    matchMedia('(max-width: 767px)').addEventListener('change', () => {
+        document.querySelectorAll('.row-select, .select-page').forEach((b) => { b.checked = false; });
+        refresh();
     });
     button.addEventListener('click', () => {
         const ids = boxes().filter((b) => b.checked).map((b) => b.value);

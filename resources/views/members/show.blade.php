@@ -121,7 +121,7 @@
     <div class="relative bg-gradient-to-br from-violet-500 to-violet-700 rounded-2xl p-4 text-white shadow-md overflow-hidden">
         <div class="absolute -bottom-3 -left-3 w-16 h-16 bg-white/10 rounded-full"></div>
         <p class="text-violet-100 text-xs font-medium mb-1">عدد المعالين</p>
-        <p class="text-4xl font-black">{{ $member->scores?->dependents_score ?? $member->dependents_count ?? '—' }}</p>
+        <p class="text-4xl font-black">{{ $member->dependents_count ?? '—' }}</p>
         <p class="text-violet-200 text-xs mt-0.5">فرد</p>
     </div>
     <div class="relative bg-gradient-to-br from-orange-400 to-orange-600 rounded-2xl p-4 text-white shadow-md overflow-hidden">

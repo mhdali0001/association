@@ -118,7 +118,22 @@
         <p class="text-gray-300 text-xs mt-1">ستظهر هنا العمليات القابلة للتراجع عند تنفيذها</p>
     </div>
     @else
-    <div class="overflow-x-auto">
+    <style>
+        .rv-cards { display: none; }
+        @media (max-width: 767px) {
+            .rv-table { display: none; }
+            .rv-cards { display: block; }
+            .rv-card { padding: 1rem; border-bottom: 1px solid #f3f4f6; }
+            .rv-card:last-child { border-bottom: none; }
+            .rv-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+            .rv-meta { font-size: .75rem; color: #6b7280; margin-top: .4rem; }
+            .rv-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; }
+            .rv-card-actions .rv-view, .rv-card-actions .rv-action { flex: 1 1 9rem; min-height: 2.5rem; padding: .5rem .75rem; font-size: .8rem; }
+            .rv-view { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: .75rem; }
+            .rv-card-actions p { flex-basis: 100%; }
+        }
+    </style>
+    <div class="overflow-x-auto rv-table">
         <table class="w-full text-sm">
             <thead>
                 <tr class="bg-gray-50/70 border-b border-gray-100">
@@ -164,51 +179,36 @@
                         <p class="text-xs font-semibold text-gray-700">{{ $session->created_at->format('Y/m/d') }}</p>
                         <p class="text-xs text-gray-400">{{ $session->created_at->format('H:i') }}</p>
                     </td>
-                    <td class="px-5 py-4">
-                        @if($session->isReverted())
-                        <div>
-                            <span class="inline-flex items-center gap-1 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full">
-                                <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-                                تم التراجع
-                            </span>
-                            @if($session->revertedByUser)
-                            <p class="text-xs text-gray-400 mt-1">{{ $session->revertedByUser->name }}</p>
-                            <p class="text-xs text-gray-300">{{ $session->reverted_at->format('Y/m/d H:i') }}</p>
-                            @endif
-                        </div>
-                        @elseif($partial[$session->id] ?? 0)
-                        <span class="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-full">
-                            <span class="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>
-                            تراجع جزئي
-                        </span>
-                        <p class="text-xs text-gray-400 mt-1">أُعيد {{ number_format($partial[$session->id]) }} من {{ number_format($session->affected_count) }}</p>
-                        @else
-                        <span class="inline-flex items-center gap-1 text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-full">
-                            <span class="w-1.5 h-1.5 bg-amber-500 rounded-full"></span>
-                            نشطة
-                        </span>
-                        @endif
-                    </td>
-                    <td class="px-5 py-4">
-                        @if(!$session->isReverted() && $info['blocker'])
-                        <p class="text-xs text-gray-400 leading-relaxed max-w-xs">
-                            <span class="font-bold text-gray-500">التراجع غير متاح:</span> {{ $info['blocker'] }}
-                        </p>
-                        @elseif(!$session->isReverted())
-                        <button type="button"
-                                onclick="openRevertPreview({ title: 'التراجع عن العملية #{{ $session->id }}', previewUrl: '{{ route('bulk-revert.preview', $session) }}', revertUrl: '{{ route('bulk-revert.revert', $session) }}' })"
-                                class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
-                            </svg>
-                            تراجع عن العملية
-                        </button>
-                        @endif
-                    </td>
+                    <td class="px-5 py-4">@include('bulk-revert._status')</td>
+                    <td class="px-5 py-4">@include('bulk-revert._action')</td>
                 </tr>
                 @endforeach
             </tbody>
         </table>
+    </div>
+
+    {{-- الموبايل: بطاقة لكل عملية بدل الجدول --}}
+    <div class="rv-cards">
+        @foreach($sessions as $session)
+        @php($info = $overview[$session->id])
+        <div class="rv-card {{ $session->isReverted() ? 'opacity-60' : '' }}">
+            <div class="rv-card-top">
+                <span class="text-xs text-gray-400 font-mono">#{{ $session->id }}</span>
+                @include('bulk-revert._status')
+            </div>
+            <a href="{{ route('bulk-revert.show', $session) }}" class="block text-sm font-semibold text-gray-800 leading-snug">{{ $session->display_description }}</a>
+            @if($info['fields'])
+            <p class="text-xs text-gray-400 mt-1">يعيد التراجع: {{ \App\Services\BulkRevertService::fieldLabels($info['fields']) }}</p>
+            @endif
+            <p class="rv-meta">
+                {{ $session->user?->name ?? '—' }} · {{ number_format($session->affected_count) }} عضو · {{ $session->created_at->format('Y/m/d H:i') }}
+            </p>
+            <div class="rv-card-actions">
+                <a href="{{ route('bulk-revert.show', $session) }}" class="rv-view">عرض المستفيدين</a>
+                @include('bulk-revert._action')
+            </div>
+        </div>
+        @endforeach
     </div>
 
     @if($sessions->hasPages())
