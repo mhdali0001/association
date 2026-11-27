@@ -17,7 +17,9 @@ use App\Models\MaritalStatus;
 use App\Models\Association;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\BulkMemberUpdater;
 use App\Services\BulkRevertService;
+use App\Services\MemberEditReverter;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Auth;
@@ -421,8 +423,8 @@ class MemberController extends Controller
             }
 
             $ids = $query->pluck('id')->all();
-            BulkRevertService::capture($ids, 'score_addition', "إضافة جماعية للنقاط: {$label}");
-            $this->applyBulkScoreAdditionToIds($ids, $addition, $reason);
+            BulkRevertService::run($ids, 'score_addition', "إضافة جماعية للنقاط: {$label}",
+                fn () => $this->applyBulkScoreAdditionToIds($ids, $addition, $reason));
             ActivityLogger::log('updated', "إضافة جماعية للنقاط: {$label}");
             return back()->with('success', "تم تطبيق إضافة النقاط بنجاح: {$label}.");
         }
@@ -453,8 +455,8 @@ class MemberController extends Controller
         }
 
         $ids = $query->pluck('id')->all();
-        BulkRevertService::capture($ids, 'score_deduction', "انقاص جماعي للنقاط: {$label}");
-        $this->applyBulkScoreDeductionToIds($ids, $deduction, $reason);
+        BulkRevertService::run($ids, 'score_deduction', "انقاص جماعي للنقاط: {$label}",
+            fn () => $this->applyBulkScoreDeductionToIds($ids, $deduction, $reason));
         ActivityLogger::log('updated', "انقاص جماعي للنقاط: {$label}");
         return back()->with('success', "تم تطبيق انقاص النقاط بنجاح: {$label}.");
     }
@@ -659,12 +661,9 @@ class MemberController extends Controller
         }
 
         $ids = $query->pluck('id')->all();
-        BulkRevertService::capture($ids, $action, "{$verb} جماعي للمبلغ: {$label}");
-        if ($mode === 'raise') {
-            $this->applyFvRaiseToIds($ids, $percentage, $reason);
-        } else {
-            $this->applyFvReductionToIds($ids, $percentage, $reason);
-        }
+        BulkRevertService::run($ids, $action, "{$verb} جماعي للمبلغ: {$label}", fn () => $mode === 'raise'
+            ? $this->applyFvRaiseToIds($ids, $percentage, $reason)
+            : $this->applyFvReductionToIds($ids, $percentage, $reason));
 
         $pastVerb = $mode === 'raise' ? 'الرفع' : 'التخفيض';
         ActivityLogger::log('updated', "{$verb} جماعي للمبلغ: {$label}");
@@ -1805,13 +1804,8 @@ class MemberController extends Controller
                              ->with('pending', 'تم إرسال طلب التعديل — بانتظار موافقة المسؤول.');
         }
 
-        // Capture old values for potential revert
-        $member->loadMissing(['scores', 'paymentInfo']);
-        $oldSnapshot = [
-            'member'  => $member->only($member->getFillable()),
-            'scores'  => $member->scores?->only($member->scores->getFillable()),
-            'payment' => $member->paymentInfo ? $member->paymentInfo->only(['iban','barcode','recipient_name','data_entry_name']) : null,
-        ];
+        // القيم قبل التعديل وبعده — لزر «تراجع» في سجل النشاط
+        $oldSnapshot = MemberEditReverter::snapshot($member);
 
         $workScore            = min(2,  (int)($request->work_score ?? 0));
         $housingScore         = min(4,  (int)($request->housing_score ?? 0));
@@ -1908,7 +1902,10 @@ class MemberController extends Controller
 
         $member->associations()->sync($request->input('association_ids', []));
 
-        ActivityLogger::log('updated', "تعديل بيانات المستفيد: {$member->full_name}", $member, ['old' => $oldSnapshot]);
+        ActivityLogger::log('updated', "تعديل بيانات المستفيد: {$member->full_name}", $member, [
+            'old' => $oldSnapshot,
+            'new' => MemberEditReverter::snapshot($member->fresh()),
+        ]);
 
         return redirect()->route('members.edit', $member)->with('success', 'تم تحديث بيانات المستفيد بنجاح.');
     }
@@ -2020,42 +2017,9 @@ class MemberController extends Controller
         }
 
         if ($this->isAdmin()) {
-            BulkRevertService::capture($ids, 'bulk_update', "تعديل جماعي على " . count($ids) . " مستفيد: " . implode('، ', $fields));
-            // Handle field_visit_status_id separately (stored in field_visits table)
-            if (array_key_exists('field_visit_status_id', $data)) {
-                $fvsId = $data['field_visit_status_id'];
-                unset($data['field_visit_status_id']);
-                foreach ($ids as $memberId) {
-                    $visit = FieldVisit::where('member_id', $memberId)->latest()->first();
-                    if ($visit) {
-                        $visit->update(['field_visit_status_id' => $fvsId]);
-                    } else {
-                        FieldVisit::create(['member_id' => $memberId, 'field_visit_status_id' => $fvsId]);
-                    }
-                }
-            }
-            if (array_key_exists('fv_visitor', $data)) {
-                $visitor = $data['fv_visitor'];
-                unset($data['fv_visitor']);
-                foreach ($ids as $memberId) {
-                    $visit = FieldVisit::where('member_id', $memberId)->latest()->first();
-                    if ($visit) {
-                        $visit->update(['visitor' => $visitor]);
-                    }
-                }
-            }
-            if (array_key_exists('payment_data_entry_name', $data)) {
-                $payDeName = $data['payment_data_entry_name'];
-                unset($data['payment_data_entry_name']);
-                foreach ($ids as $memberId) {
-                    \App\Models\PaymentInfo::where('member_id', $memberId)
-                        ->update(['data_entry_name' => $payDeName]);
-                }
-            }
-            if (!empty($data)) {
-                Member::whereIn('id', $ids)->update($data);
-            }
-            ActivityLogger::log('updated', "تعديل جماعي على " . count($ids) . " مستفيد: " . implode(', ', array_keys(array_merge($data, array_key_exists('field_visit_status_id', $data ?? []) ? ['field_visit_status_id' => ''] : []))));
+            $summary = "تعديل جماعي على " . count($ids) . " مستفيد: " . BulkRevertService::describe($data);
+            BulkRevertService::run($ids, 'bulk_update', $summary, fn () => BulkMemberUpdater::apply($ids, $data), array_keys($data));
+            ActivityLogger::log('updated', $summary);
             return redirect()->route('members.index')->with('success', "تم تعديل " . count($ids) . " عضو بنجاح.");
         }
 
@@ -2152,8 +2116,8 @@ class MemberController extends Controller
             return back()->with('pending', "تم إرسال طلب {$label} — بانتظار موافقة المسؤول.");
         }
 
-        BulkRevertService::capture($ids, 'score_equalize', "تسوية نقاط: {$label}");
-        $this->applyScoreEqualizationToIds($ids, $target, $reason);
+        BulkRevertService::run($ids, 'score_equalize', "تسوية نقاط: {$label}",
+            fn () => $this->applyScoreEqualizationToIds($ids, $target, $reason));
         ActivityLogger::log('updated', "تسوية نقاط: {$label}");
         return back()->with('success', "تم تطبيق {$label} بنجاح.");
     }
@@ -2239,12 +2203,9 @@ class MemberController extends Controller
         }
 
         $opType = $mode === 'addition' ? 'score_addition' : 'score_deduction';
-        BulkRevertService::capture($ids, $opType, "تعيين جماعي للنقاط: {$label}");
-        if ($mode === 'addition') {
-            $this->applyBulkScoreAdditionToIds($ids, $amount, $reason);
-        } else {
-            $this->applyBulkScoreDeductionToIds($ids, $amount, $reason);
-        }
+        BulkRevertService::run($ids, $opType, "تعيين جماعي للنقاط: {$label}", fn () => $mode === 'addition'
+            ? $this->applyBulkScoreAdditionToIds($ids, $amount, $reason)
+            : $this->applyBulkScoreDeductionToIds($ids, $amount, $reason));
 
         ActivityLogger::log('updated', "تعيين جماعي للنقاط: {$label}");
         $tab = $mode === 'addition' ? 'additions' : 'deductions';
@@ -2559,8 +2520,17 @@ class MemberController extends Controller
         }
 
         $members = Member::whereIn('id', $request->ids)->get();
-        BulkRevertService::capture($request->ids, 'bulk_score_update', "تعديل جماعي لنقاط " . count($request->ids) . " مستفيد");
+        BulkRevertService::run($request->ids, 'bulk_score_update', "تعديل جماعي لنقاط " . count($request->ids) . " مستفيد",
+            fn () => $this->applyScoreFieldsToMembers($members, $fields));
 
+        $count = count($members);
+        ActivityLogger::log('updated', "تعديل جماعي لنقاط {$count} مستفيد", null);
+
+        return back()->with('success', "تم تعديل نقاط {$count} مستفيد بنجاح.");
+    }
+
+    private function applyScoreFieldsToMembers($members, array $fields): void
+    {
         foreach ($members as $member) {
             $score = \App\Models\MemberScore::firstOrNew(['member_id' => $member->id]);
             foreach ($fields as $key => $value) {
@@ -2581,11 +2551,6 @@ class MemberController extends Controller
             $score->save();
             $member->update(['score' => $total, 'estimated_amount' => $total * 500]);
         }
-
-        $count = count($members);
-        ActivityLogger::log('updated', "تعديل جماعي لنقاط {$count} مستفيد", null);
-
-        return back()->with('success', "تم تعديل نقاط {$count} مستفيد بنجاح.");
     }
 
     public function scoreManagerIndex(Request $request)

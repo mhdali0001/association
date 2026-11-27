@@ -71,6 +71,9 @@ Route::middleware('auth')->group(function () {
         Route::delete('/users/{user}', [UserController::class,  'destroy'])      ->name('users.destroy');
         Route::get('/activity-logs',                          [ActivityLogController::class,  'index'])  ->name('activity-logs.index');
         Route::get('/bulk-revert',                            [BulkRevertController::class,   'index'])  ->name('bulk-revert.index');
+        Route::get('/bulk-revert/{session}',                  [BulkRevertController::class,   'show'])   ->name('bulk-revert.show');
+        Route::get('/bulk-revert/{session}/preview',          [BulkRevertController::class,   'preview'])->name('bulk-revert.preview');
+        Route::get('/bulk-revert/{session}/export',           [BulkRevertController::class,   'export']) ->name('bulk-revert.export');
         Route::post('/bulk-revert/{session}',                 [BulkRevertController::class,   'revert']) ->name('bulk-revert.revert');
         Route::get('/archive',         [\App\Http\Controllers\ArchiveController::class, 'index'])->name('archive.index');
         Route::resource('expenses',    ExpenseController::class);

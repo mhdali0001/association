@@ -328,7 +328,7 @@
                                     </a>
                                     @if($change->isApproved())
                                         <form action="{{ route('pending-changes.revoke', $change) }}" method="POST"
-                                              onsubmit="return confirm('إعادة رفض هذا الطلب؟')">
+                                              onsubmit="return confirm({{ $change->canUndo() ? "'إعادة رفض هذا الطلب؟ ستُعاد التغييرات التي طبّقها (ما لم يتغيّر بعد الموافقة).'" : "'إعادة رفض هذا الطلب؟ لن تُرجَع بياناته تلقائياً.'" }})">
                                             @csrf
                                             <button type="submit"
                                                     class="flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-700 transition-colors">

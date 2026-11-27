@@ -2,10 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\BulkRevertSessionExport;
+use App\Models\BulkRevertItem;
 use App\Models\BulkRevertSession;
+use App\Models\Member;
+use App\Models\User;
 use App\Services\BulkRevertService;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Maatwebsite\Excel\Facades\Excel;
 
 class BulkRevertController extends Controller
 {
@@ -13,30 +19,122 @@ class BulkRevertController extends Controller
     {
         abort_if(Auth::user()?->role !== 'admin', 403);
 
-        $sessions = BulkRevertSession::with(['user', 'revertedByUser'])
-            ->latest()
-            ->paginate(30);
+        $search    = trim((string) $request->get('q', ''));
+        $operation = (string) $request->get('operation', '');
+        $userId    = (string) $request->get('user_id', '');
+        $status    = (string) $request->get('status', '');
+        $from      = (string) $request->get('from', '');
+        $to        = (string) $request->get('to', '');
+        $flagged   = BulkRevertItem::select('session_id')->where('member_snapshot', 'like', '%"__reverted"%');
 
-        return view('bulk-revert.index', compact('sessions'));
+        $sessions = BulkRevertSession::with(['user', 'revertedByUser'])
+            // كل العمليات التي شملت مستفيداً بالاسم أو رقم الإضبارة
+            ->when($search !== '', fn ($q) => $q->whereIn('id', BulkRevertItem::select('session_id')->whereIn('member_id',
+                Member::where('full_name', 'like', "%{$search}%")->orWhere('dossier_number', $search)->select('id'))))
+            ->when($operation !== '', fn ($q) => $q->where('operation', $operation))
+            ->when($userId !== '', fn ($q) => $q->where('user_id', $userId))
+            ->when($status === 'reverted', fn ($q) => $q->whereNotNull('reverted_at'))
+            ->when($status === 'partial', fn ($q) => $q->whereNull('reverted_at')->whereIn('id', $flagged))
+            ->when($status === 'active', fn ($q) => $q->whereNull('reverted_at')->whereNotIn('id', $flagged))
+            ->when($from !== '', fn ($q) => $q->whereDate('created_at', '>=', $from))
+            ->when($to !== '', fn ($q) => $q->whereDate('created_at', '<=', $to))
+            ->latest()
+            ->paginate(30)
+            ->withQueryString();
+
+        // ما يعيده التراجع عن كل عملية، ولماذا لا يمكن (إن تعذّر)، وكم أُعيد منها جزئياً
+        $overview = BulkRevertService::overview($sessions->getCollection());
+        $partial  = BulkRevertItem::whereIn('session_id', $sessions->getCollection()->modelKeys())
+            ->where('member_snapshot', 'like', '%"__reverted"%')
+            ->selectRaw('session_id, COUNT(*) as reverted')->groupBy('session_id')->pluck('reverted', 'session_id');
+
+        $operations = BulkRevertSession::distinct()->orderBy('operation')->pluck('operation')
+            ->mapWithKeys(fn ($op) => [$op => BulkRevertSession::OPERATION_LABELS[$op] ?? $op]);
+        $users = User::whereIn('id', BulkRevertSession::select('user_id'))->orderBy('name')->pluck('name', 'id');
+
+        return view('bulk-revert.index', compact('sessions', 'overview', 'partial', 'operations', 'users', 'search', 'operation', 'userId', 'status', 'from', 'to'));
+    }
+
+    /** المستفيدون الذين غيّرتهم العملية: القيم قبلها وبعدها والآن، ومن سيُعاد ومن سيُترك */
+    public function show(Request $request, BulkRevertSession $session)
+    {
+        abort_if(Auth::user()?->role !== 'admin', 403);
+
+        $session->load(['user', 'revertedByUser']);
+        $info   = BulkRevertService::overview([$session])[$session->id];
+        $all    = BulkRevertService::rows($session);
+        $counts = $all->countBy('status');
+
+        $status = (string) $request->get('status', '');
+        $search = trim((string) $request->get('q', ''));
+        $rows   = $all
+            ->when($status !== '', fn ($c) => $c->where('status', $status))
+            ->when($search !== '', fn ($c) => $c->filter(fn ($r) => str_contains($r['name'], $search) || (string) $r['dossier'] === $search))
+            ->values();
+
+        $page = LengthAwarePaginator::resolveCurrentPage();
+        $rows = new LengthAwarePaginator($rows->forPage($page, 50)->values(), $rows->count(), 50, $page, [
+            'path'  => $request->url(),
+            'query' => $request->query(),
+        ]);
+
+        $legacy = BulkRevertService::isLegacy($session->items()->first());
+
+        return view('bulk-revert.show', compact('session', 'info', 'rows', 'counts', 'status', 'search', 'legacy'));
+    }
+
+    /** ما سيحدث عند التراجع — يُعرض في نافذة قبل التنفيذ */
+    public function preview(Request $request, BulkRevertSession $session)
+    {
+        abort_if(Auth::user()?->role !== 'admin', 403);
+
+        return response()->json(BulkRevertService::preview($session, $this->memberIds($request)));
     }
 
     public function revert(Request $request, BulkRevertSession $session)
     {
         abort_if(Auth::user()?->role !== 'admin', 403);
 
-        if ($session->isReverted()) {
-            $msg = 'تم التراجع عن هذه الجلسة مسبقاً.';
+        $memberIds = $this->memberIds($request);
+        if ($memberIds === []) {
             return $request->ajax()
-                ? response()->json(['success' => false, 'message' => $msg], 422)
-                : back()->with('error', $msg);
+                ? response()->json(['success' => false, 'message' => 'لم تحدد أي مستفيد.'], 422)
+                : back()->with('error', 'لم تحدد أي مستفيد.');
+        }
+        try {
+            ['restored' => $restored, 'skipped' => $skipped] = BulkRevertService::revert($session, $memberIds);
+        } catch (\DomainException $e) {
+            return $request->ajax()
+                ? response()->json(['success' => false, 'message' => $e->getMessage()], 422)
+                : back()->with('error', $e->getMessage());
         }
 
-        $count = BulkRevertService::revert($session);
+        $msg = ($memberIds === null ? "تم التراجع عن العملية #{$session->id}" : "تم التراجع جزئياً عن العملية #{$session->id}")
+            . ": أُعيدت بيانات {$restored} مستفيد.";
+        if ($skipped) {
+            $msg .= " وتُرك {$skipped} كما هم لأن هذه الحقول تغيّرت عندهم بعد العملية (أو حُذفوا).";
+        }
 
-        $msg = "تم التراجع بنجاح عن العملية الجماعية ({$count} مستفيد).";
+        // الصفحة تُحدَّث بعد التراجع (قد يصبح التراجع عن عمليات أقدم ممكناً) فتظهر الرسالة أعلاها
+        session()->flash('success', $msg);
 
         return $request->ajax()
-            ? response()->json(['success' => true, 'message' => $msg, 'count' => $count])
-            : back()->with('success', $msg);
+            ? response()->json(['success' => true, 'message' => $msg, 'restored' => $restored, 'skipped' => $skipped])
+            : back();
+    }
+
+    public function export(BulkRevertSession $session)
+    {
+        abort_if(Auth::user()?->role !== 'admin', 403);
+
+        return Excel::download(new BulkRevertSessionExport($session, BulkRevertService::rows($session)), "bulk-operation-{$session->id}.xlsx");
+    }
+
+    /** للتراجع الجزئي: المستفيدون المحددون، أو null للعملية كلها */
+    private function memberIds(Request $request): ?array
+    {
+        $ids = array_values(array_filter(array_map('intval', (array) $request->input('member_ids', []))));
+
+        return $request->has('member_ids') ? $ids : null;
     }
 }

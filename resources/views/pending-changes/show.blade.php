@@ -1255,7 +1255,11 @@
 @if($pendingChange->isApproved())
     <div class="bg-white rounded-2xl border border-red-100 shadow-sm p-6">
         <h2 class="text-sm font-bold text-gray-700 mb-3">إعادة رفض الطلب</h2>
+        @if($pendingChange->canUndo())
+        <p class="text-xs text-gray-400 mb-4">سيُعاد تصنيف الطلب إلى "مرفوض" وتُعاد التغييرات التي طبّقها — ويبقى كما هو ما تغيّر بعد الموافقة.</p>
+        @else
         <p class="text-xs text-gray-400 mb-4">سيُعاد تصنيف الطلب إلى "مرفوض" — لن يتم التراجع عن التغييرات المُطبَّقة تلقائياً.</p>
+        @endif
         <form action="{{ route('pending-changes.revoke', $pendingChange) }}" method="POST"
               onsubmit="return confirm('إعادة رفض هذا الطلب الموافق عليه؟')">
             @csrf

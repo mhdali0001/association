@@ -536,7 +536,7 @@ function renderLogs() {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeUserModal(); });
 
 function revertActivity(logId, url, btn) {
-    if (!confirm('هل أنت متأكد من التراجع عن هذا التعديل؟ سيتم استعادة البيانات السابقة.')) return;
+    if (!confirm('هل أنت متأكد من التراجع عن هذا التعديل؟\nستُعاد الحقول التي غيّرها هذا التعديل فقط، ويبقى كما هو ما تغيّر بعده.')) return;
 
     btn.disabled = true;
     btn.innerHTML = '<svg class="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>';
@@ -554,6 +554,7 @@ function revertActivity(logId, url, btn) {
         if (data.success !== false) {
             btn.closest('div.px-6').style.opacity = '0.4';
             btn.outerHTML = '<span class="text-xs text-emerald-600 font-semibold">تم التراجع ✓</span>';
+            if (data.kept) alert(data.message);
         } else {
             alert(data.message || 'حدث خطأ أثناء التراجع.');
             btn.disabled = false;

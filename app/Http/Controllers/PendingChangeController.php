@@ -221,8 +221,12 @@ class PendingChangeController extends Controller
 
         $request->validate(['reviewer_notes' => 'nullable|string|max:1000']);
 
+        // بعض الطلبات لا تُرجَع بياناتها تلقائياً (حذف، إعدادات، طلبات جماعية قديمة): يتغيّر وضعها فقط، والرسالة تقول ذلك
+        $undo = $pendingChange->canUndo();
         try {
-            $pendingChange->undo();
+            $note = $undo ? $pendingChange->undo() : null;
+        } catch (\DomainException $e) {
+            return back()->with('error', 'لم تتم إعادة الرفض: ' . $e->getMessage());
         } catch (\Throwable $e) {
             return back()->with('error', 'حدث خطأ أثناء التراجع عن التعديل: ' . $e->getMessage());
         }
@@ -234,10 +238,13 @@ class PendingChangeController extends Controller
             'reviewer_notes' => $request->input('reviewer_notes'),
         ]);
 
-        ActivityLogger::log('rejected', "إعادة رفض وتراجع عن طلب موافق عليه: {$pendingChange->summary()}");
+        ActivityLogger::log('rejected', ($undo ? 'إعادة رفض وتراجع عن طلب موافق عليه: ' : 'إعادة رفض طلب موافق عليه (دون إرجاع بياناته): ')
+            . $pendingChange->summary());
 
         return redirect()->route('pending-changes.show', $pendingChange)
-                         ->with('success', 'تم إعادة رفض الطلب.');
+                         ->with('success', $undo
+                             ? trim('تمت إعادة رفض الطلب والتراجع عن تغييراته. ' . ($note ?? ''))
+                             : 'تمت إعادة رفض الطلب — لكن بياناته لا تُرجَع تلقائياً، فعدّلها يدوياً إن لزم.');
     }
 
     public function editRequest(PendingChange $pendingChange)

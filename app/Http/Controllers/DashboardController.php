@@ -5,11 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\FinalStatus;
 use App\Models\Member;
-use App\Models\MemberScore;
-use App\Models\PaymentInfo;
 use App\Models\PendingChange;
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Services\MemberEditReverter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -118,7 +117,8 @@ class DashboardController extends Controller
                 'can_revert'  => $isAdmin
                                  && $l->action === 'updated'
                                  && $l->subject_type === 'Member'
-                                 && !empty($l->properties['old']),
+                                 && !empty($l->properties['old'])
+                                 && empty($l->properties['reverted_at']),
                 'revert_url'  => $isAdmin ? route('dashboard.revert-activity', $l->id) : null,
             ]),
         ]);
@@ -132,45 +132,19 @@ class DashboardController extends Controller
             ? response()->json(['success' => false, 'message' => $msg], 422)
             : back()->with('error', $msg);
 
-        if ($log->action !== 'updated' || $log->subject_type !== 'Member') {
-            return $jsonError('لا يمكن التراجع عن هذا الإجراء.');
+        try {
+            ['restored' => $restored, 'kept' => $kept] = MemberEditReverter::revert($log);
+        } catch (\DomainException $e) {
+            return $jsonError($e->getMessage());
         }
 
-        $old = $log->properties['old'] ?? null;
-        if (!$old) {
-            return $jsonError('لا تتوفر بيانات كافية للتراجع.');
+        $message = "تم التراجع عن التعديل — {$log->subject_label}: أُعيد " . implode('، ', $restored) . '.';
+        if ($kept) {
+            $message .= ' وبقي كما هو ما تغيّر بعده: ' . implode('، ', $kept) . '.';
         }
-
-        $member = Member::find($log->subject_id);
-        if (!$member) {
-            return $jsonError('المستفيد غير موجود.');
-        }
-
-        DB::transaction(function () use ($member, $old, $log) {
-            if (!empty($old['member'])) {
-                $member->fill(array_intersect_key($old['member'], array_flip($member->getFillable())))->save();
-            }
-
-            if (!empty($old['scores'])) {
-                $scores = $member->scores ?? new MemberScore(['member_id' => $member->id]);
-                $scores->fill(array_intersect_key($old['scores'], array_flip($scores->getFillable())))->save();
-            }
-
-            if (!empty($old['payment'])) {
-                $payment = $member->paymentInfo ?? new PaymentInfo(['member_id' => $member->id]);
-                $payment->fill(array_merge(
-                    ['member_id' => $member->id],
-                    array_intersect_key($old['payment'], ['iban'=>1,'barcode'=>1,'recipient_name'=>1,'data_entry_name'=>1])
-                ))->save();
-            }
-
-            ActivityLogger::log('updated', "تراجع عن تعديل بيانات المستفيد: {$member->full_name}", $member);
-        });
-
-        $message = "تم التراجع عن التعديل بنجاح — {$member->full_name}.";
 
         if ($request->ajax() || $request->wantsJson()) {
-            return response()->json(['success' => true, 'message' => $message]);
+            return response()->json(['success' => true, 'message' => $message, 'kept' => count($kept)]);
         }
 
         return back()->with('success', $message);

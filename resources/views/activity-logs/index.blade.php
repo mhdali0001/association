@@ -264,7 +264,7 @@
                         </td>
                         @if(auth()->user()?->role === 'admin')
                         <td class="px-5 py-3.5">
-                            @if($log->action === 'updated' && $log->subject_type === 'Member' && !empty($log->properties['old']))
+                            @if($log->action === 'updated' && $log->subject_type === 'Member' && !empty($log->properties['old']) && empty($log->properties['reverted_at']))
                             <button type="button"
                                     onclick="revertActivityLog({{ $log->id }}, '{{ route('dashboard.revert-activity', $log->id) }}', this)"
                                     class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">
@@ -321,7 +321,7 @@
                     </span>
                     <div class="flex items-center gap-2">
                         <span class="text-xs text-gray-400 font-mono shrink-0">{{ $log->created_at->format('d/m H:i') }}</span>
-                        @if(auth()->user()?->role === 'admin' && $log->action === 'updated' && $log->subject_type === 'Member' && !empty($log->properties['old']))
+                        @if(auth()->user()?->role === 'admin' && $log->action === 'updated' && $log->subject_type === 'Member' && !empty($log->properties['old']) && empty($log->properties['reverted_at']))
                             <button type="button"
                                     onclick="revertActivityLog({{ $log->id }}, '{{ route('dashboard.revert-activity', $log->id) }}', this)"
                                     class="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-lg border border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors shrink-0">
@@ -377,7 +377,7 @@
 @push('scripts')
 <script>
 function revertActivityLog(logId, url, btn) {
-    if (!confirm('هل أنت متأكد من التراجع عن هذا التعديل؟ سيتم استعادة البيانات السابقة.')) return;
+    if (!confirm('هل أنت متأكد من التراجع عن هذا التعديل؟\nستُعاد الحقول التي غيّرها هذا التعديل فقط، ويبقى كما هو ما تغيّر بعده.')) return;
 
     const spinner    = '<svg class="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>';
     const revertIcon = '<svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg> تراجع';
@@ -401,6 +401,7 @@ function revertActivityLog(logId, url, btn) {
             const card = document.querySelector('.log-card-' + logId);
             if (card) card.style.opacity = '0.4';
             btn.outerHTML = '<span class="text-xs text-emerald-600 font-bold">✓ تم</span>';
+            if (data.kept) alert(data.message);
         } else {
             alert(data.message || 'حدث خطأ أثناء التراجع.');
             btn.disabled = false;

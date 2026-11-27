@@ -1931,7 +1931,7 @@ function injectBulkEditIds() {
         return false;
     }
     if (allPagesSelected) {
-        return confirm('سيتم تعديل جميع الـ ' + totalMembersCount.toLocaleString('ar') + ' عضو. هل أنت متأكد؟');
+        return confirmBulkEdit(totalMembersCount);
     }
     var checkedElems = document.querySelectorAll('.row-checkbox:checked');
     var idMap = {};
@@ -1941,7 +1941,45 @@ function injectBulkEditIds() {
         alert('يرجى تحديد أعضاء من الجدول أولاً.');
         return false;
     }
-    return confirm('سيتم تعديل ' + uniqueCount + ' عضو. هل أنت متأكد؟');
+    return confirmBulkEdit(uniqueCount);
+}
+
+// كل حقل مفعّل وقيمته الجديدة — «بدون» تُكتب صراحة لأنها تُفرغ الحقل عند كل المحددين
+function bulkEditSummary() {
+    var lines = [];
+    document.querySelectorAll('#bulk-edit-form .be-toggle:checked').forEach(function(cb) {
+        var field = cb.closest('.be-field');
+        var input = field.querySelector('[name^="fields["]');
+        var value = '';
+        if (input && input.tagName === 'SELECT') {
+            value = input.value === '' ? '' : input.options[input.selectedIndex].text.trim();
+        } else if (input) {
+            value = input.value.trim();
+        }
+        var line = '• ' + field.querySelector('label').textContent.trim() + ' ← ' + (value === '' ? 'بدون (سيُفرَّغ هذا الحقل)' : value);
+        if (value === '' && cb.value === 'field_visit_status_id') {
+            line += ' — ولا تُنشأ جولة لمن ليس له جولة';
+        }
+        lines.push(line);
+    });
+    return lines.join('\n');
+}
+
+// تأكيد يذكر ما سيتغيّر، وكتابة العدد في التعديلات الكبيرة
+function confirmBulkEdit(count) {
+    if (!confirm('سيتم تعديل ' + count.toLocaleString('ar') + ' عضو:\n' + bulkEditSummary() + '\n\nهل أنت متأكد؟')) {
+        return false;
+    }
+    if (count > 500) {
+        var typed = prompt('هذا تعديل كبير (' + count.toLocaleString('ar') + ' عضو). للتأكيد اكتب العدد ' + count + ' :');
+        if (typed === null) return false;
+        var digits = String(typed).trim().replace(/[٠-٩]/g, function(d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+        if (digits !== String(count)) {
+            alert('العدد غير مطابق — لم يُنفَّذ التعديل.');
+            return false;
+        }
+    }
+    return true;
 }
 
 function injectContactIds(form) {

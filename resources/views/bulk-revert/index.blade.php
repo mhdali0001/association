@@ -43,6 +43,60 @@
 </div>
 @endif
 
+{{-- بحث وفلاتر --}}
+<form method="GET" action="{{ route('bulk-revert.index') }}" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 mb-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div class="sm:col-span-2 lg:col-span-1">
+            <label class="block text-xs font-semibold text-gray-500 mb-1">مستفيد (الاسم أو رقم الإضبارة)</label>
+            <input type="text" name="q" value="{{ $search }}" placeholder="كل العمليات التي شملته…"
+                   class="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">نوع العملية</label>
+            <select name="operation" class="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <option value="">الكل</option>
+                @foreach($operations as $value => $label)
+                    <option value="{{ $value }}" @selected($operation === $value)>{{ $label }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">المنفّذ</label>
+            <select name="user_id" class="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <option value="">الكل</option>
+                @foreach($users as $id => $name)
+                    <option value="{{ $id }}" @selected($userId === (string) $id)>{{ $name }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div>
+            <label class="block text-xs font-semibold text-gray-500 mb-1">الحالة</label>
+            <select name="status" class="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+                <option value="">الكل</option>
+                <option value="active" @selected($status === 'active')>نشطة</option>
+                <option value="partial" @selected($status === 'partial')>تراجع جزئي</option>
+                <option value="reverted" @selected($status === 'reverted')>تم التراجع</option>
+            </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+            <div>
+                <label class="block text-xs font-semibold text-gray-500 mb-1">من تاريخ</label>
+                <input type="date" name="from" value="{{ $from }}" class="w-full text-sm border border-gray-200 rounded-xl px-2 py-2 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-gray-500 mb-1">إلى تاريخ</label>
+                <input type="date" name="to" value="{{ $to }}" class="w-full text-sm border border-gray-200 rounded-xl px-2 py-2 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-400">
+            </div>
+        </div>
+        <div class="flex items-end gap-2">
+            <button type="submit" class="flex-1 text-sm font-bold px-4 py-2.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors">بحث</button>
+            @if($search !== '' || $operation !== '' || $userId !== '' || $status !== '' || $from !== '' || $to !== '')
+                <a href="{{ route('bulk-revert.index') }}" class="text-sm font-semibold px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors">مسح</a>
+            @endif
+        </div>
+    </div>
+</form>
+
 <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
     <div class="flex items-center gap-2.5 px-6 py-4 border-b border-gray-100 bg-gradient-to-l from-gray-50 to-white">
         <div class="w-7 h-7 rounded-lg bg-rose-100 flex items-center justify-center">
@@ -81,9 +135,13 @@
                 @foreach($sessions as $session)
                 <tr class="hover:bg-gray-50/50 transition-colors {{ $session->isReverted() ? 'opacity-60' : '' }}" id="session-row-{{ $session->id }}">
                     <td class="px-5 py-4 text-xs text-gray-400 font-mono">{{ $session->id }}</td>
+                    @php($info = $overview[$session->id])
                     <td class="px-5 py-4 max-w-sm">
-                        <p class="text-sm font-semibold text-gray-800 leading-snug">{{ $session->description }}</p>
-                        <p class="text-xs text-gray-400 mt-0.5 font-mono">{{ $session->operation }}</p>
+                        <a href="{{ route('bulk-revert.show', $session) }}" class="text-sm font-semibold text-gray-800 leading-snug hover:text-blue-700 hover:underline">{{ $session->display_description }}</a>
+                        @if($info['fields'])
+                        <p class="text-xs text-gray-400 mt-0.5">يعيد التراجع: {{ \App\Services\BulkRevertService::fieldLabels($info['fields']) }}</p>
+                        @endif
+                        <a href="{{ route('bulk-revert.show', $session) }}" class="inline-block text-xs font-semibold text-blue-600 hover:text-blue-800 mt-1">عرض المستفيدين ←</a>
                     </td>
                     <td class="px-5 py-4">
                         @if($session->user)
@@ -118,6 +176,12 @@
                             <p class="text-xs text-gray-300">{{ $session->reverted_at->format('Y/m/d H:i') }}</p>
                             @endif
                         </div>
+                        @elseif($partial[$session->id] ?? 0)
+                        <span class="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-full">
+                            <span class="w-1.5 h-1.5 bg-blue-500 rounded-full"></span>
+                            تراجع جزئي
+                        </span>
+                        <p class="text-xs text-gray-400 mt-1">أُعيد {{ number_format($partial[$session->id]) }} من {{ number_format($session->affected_count) }}</p>
                         @else
                         <span class="inline-flex items-center gap-1 text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-full">
                             <span class="w-1.5 h-1.5 bg-amber-500 rounded-full"></span>
@@ -126,9 +190,13 @@
                         @endif
                     </td>
                     <td class="px-5 py-4">
-                        @if(!$session->isReverted())
+                        @if(!$session->isReverted() && $info['blocker'])
+                        <p class="text-xs text-gray-400 leading-relaxed max-w-xs">
+                            <span class="font-bold text-gray-500">التراجع غير متاح:</span> {{ $info['blocker'] }}
+                        </p>
+                        @elseif(!$session->isReverted())
                         <button type="button"
-                                onclick="revertSession({{ $session->id }}, '{{ route('bulk-revert.revert', $session->id) }}', this)"
+                                onclick="openRevertPreview({ title: 'التراجع عن العملية #{{ $session->id }}', previewUrl: '{{ route('bulk-revert.preview', $session) }}', revertUrl: '{{ route('bulk-revert.revert', $session) }}' })"
                                 class="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
@@ -151,51 +219,6 @@
     @endif
 </div>
 
-@push('scripts')
-<script>
-function revertSession(sessionId, url, btn) {
-    if (!confirm('هل أنت متأكد من التراجع عن هذه العملية الجماعية؟\nسيتم استعادة بيانات جميع الأعضاء المتأثرين إلى حالتهم السابقة.')) return;
-
-    const spinner = '<svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>';
-
-    btn.disabled = true;
-    btn.innerHTML = spinner + ' جارٍ التراجع...';
-
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
-
-    fetch(url, {
-        method: 'POST',
-        headers: {
-            'X-CSRF-TOKEN': csrfToken,
-            'X-Requested-With': 'XMLHttpRequest',
-            'Accept': 'application/json',
-        },
-    })
-    .then(r => r.json().catch(() => ({ success: r.ok })))
-    .then(data => {
-        if (data.success !== false) {
-            const row = document.getElementById('session-row-' + sessionId);
-            row.style.opacity = '0.5';
-            btn.outerHTML = '<span class="text-xs text-emerald-600 font-bold flex items-center gap-1"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>تم التراجع (' + (data.count || '') + ' عضو)</span>';
-
-            // Update status badge
-            const statusCell = row.querySelector('td:nth-child(6)');
-            if (statusCell) {
-                statusCell.innerHTML = '<span class="inline-flex items-center gap-1 text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>تم التراجع</span>';
-            }
-        } else {
-            alert(data.message || 'حدث خطأ أثناء التراجع.');
-            btn.disabled = false;
-            btn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg> تراجع عن العملية';
-        }
-    })
-    .catch(() => {
-        alert('حدث خطأ في الاتصال.');
-        btn.disabled = false;
-        btn.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg> تراجع عن العملية';
-    });
-}
-</script>
-@endpush
+@include('bulk-revert._preview')
 
 @endsection

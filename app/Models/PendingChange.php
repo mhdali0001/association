@@ -10,7 +10,10 @@ use App\Models\MemberImage;
 use App\Models\MemberScore;
 use App\Models\PaymentInfoAI;
 use App\Models\VerificationStatus;
+use App\Services\BulkRevertService;
+use App\Support\RevertPlan;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -253,22 +256,23 @@ class PendingChange extends Model
 
     private function applyChange(): void
     {
+        // العمليات الجماعية تُسجَّل في «التراجع الجماعي» مثل عمليات المسؤول، فيمكن التراجع عنها لاحقاً
         if ($this->action === 'bulk_amount') {
-            $this->applyBulkAmount();
+            $this->applyBulk('bulk_update', fn () => $this->applyBulkAmount(), ['estimated_amount']);
         } elseif ($this->action === 'bulk_fv_reduction') {
-            $this->applyBulkFvReduction();
+            $this->applyBulk('bulk_fv_reduction', fn () => $this->applyBulkFvReduction());
         } elseif ($this->action === 'bulk_fv_raise') {
-            $this->applyBulkFvRaise();
+            $this->applyBulk('bulk_fv_raise', fn () => $this->applyBulkFvRaise());
         } elseif ($this->action === 'bulk_score_deduction') {
-            $this->applyBulkScoreDeduction();
+            $this->applyBulk('score_deduction', fn () => $this->applyBulkScoreDeduction());
         } elseif ($this->action === 'bulk_score_addition') {
-            $this->applyBulkScoreAddition();
+            $this->applyBulk('score_addition', fn () => $this->applyBulkScoreAddition());
         } elseif ($this->action === 'bulk_score_equalize') {
-            $this->applyBulkScoreEqualize();
+            $this->applyBulk('score_equalize', fn () => $this->applyBulkScoreEqualize());
         } elseif ($this->action === 'bulk_delete') {
             $this->applyBulkDelete();
         } elseif ($this->action === 'bulk_update') {
-            $this->applyBulkUpdate();
+            $this->applyBulk('bulk_update', fn () => $this->applyBulkUpdate(), array_keys($this->payload['fields'] ?? []));
         } else {
             match($this->model_type) {
                 'member'              => $this->applyMember(),
@@ -292,6 +296,20 @@ class PendingChange extends Model
         ]);
     }
 
+    private function applyBulk(string $operation, callable $apply, array $fields = []): void
+    {
+        $ids = $this->payload['member_ids'] ?? [];
+        if (empty($ids)) {
+            return;
+        }
+
+        $what = $this->action === 'bulk_update'
+            ? 'تعديل جماعي على ' . count($ids) . ' مستفيد: ' . BulkRevertService::describe($this->payload['fields'] ?? [])
+            : $this->summary();
+        $session = BulkRevertService::run($ids, $operation, "{$what} (طلب #{$this->id})", $apply, $fields);
+        $this->payload = ($this->payload ?? []) + ['bulk_revert_session_id' => $session->id];
+    }
+
     private function applyBulkDelete(): void
     {
         $ids = $this->payload['member_ids'] ?? [];
@@ -309,42 +327,7 @@ class PendingChange extends Model
         $fields = $this->payload['fields']     ?? [];
         if (empty($ids) || empty($fields)) return;
 
-        if (array_key_exists('field_visit_status_id', $fields)) {
-            $fvsId = $fields['field_visit_status_id'];
-            unset($fields['field_visit_status_id']);
-            foreach ($ids as $memberId) {
-                $visit = \App\Models\FieldVisit::where('member_id', $memberId)->latest()->first();
-                if ($visit) {
-                    $visit->update(['field_visit_status_id' => $fvsId]);
-                } else {
-                    \App\Models\FieldVisit::create(['member_id' => $memberId, 'field_visit_status_id' => $fvsId]);
-                }
-            }
-        }
-
-        if (array_key_exists('fv_visitor', $fields)) {
-            $visitor = $fields['fv_visitor'];
-            unset($fields['fv_visitor']);
-            foreach ($ids as $memberId) {
-                $visit = \App\Models\FieldVisit::where('member_id', $memberId)->latest()->first();
-                if ($visit) {
-                    $visit->update(['visitor' => $visitor]);
-                }
-            }
-        }
-
-        if (array_key_exists('payment_data_entry_name', $fields)) {
-            $payDeName = $fields['payment_data_entry_name'];
-            unset($fields['payment_data_entry_name']);
-            foreach ($ids as $memberId) {
-                \App\Models\PaymentInfo::where('member_id', $memberId)
-                    ->update(['data_entry_name' => $payDeName ?: null]);
-            }
-        }
-
-        if (!empty($fields)) {
-            Member::whereIn('id', $ids)->update($fields);
-        }
+        \App\Services\BulkMemberUpdater::apply($ids, $fields);
     }
 
     private function applyBulkAmount(): void
@@ -596,13 +579,36 @@ class PendingChange extends Model
      * Reverse a previously-applied change (called from revoke).
      * Best-effort: bulk and delete-type actions may not be fully reversible.
      */
-    public function undo(): void
+    private const BULK_ACTIONS = ['bulk_amount', 'bulk_fv_reduction', 'bulk_fv_raise', 'bulk_score_deduction', 'bulk_score_addition', 'bulk_score_equalize', 'bulk_delete', 'bulk_update'];
+
+    /** هل تُرجع «إعادة الرفض» بيانات هذا الطلب؟ (وإلا يتغيّر وضعه فقط) */
+    public function canUndo(): bool
     {
-        if (in_array($this->action, ['bulk_amount', 'bulk_fv_reduction', 'bulk_fv_raise', 'bulk_score_deduction', 'bulk_score_addition', 'bulk_score_equalize', 'bulk_delete', 'bulk_update'])) {
-            return; // bulk operations are not automatically reversible
+        if (in_array($this->action, self::BULK_ACTIONS, true)) {
+            // الطلبات الجماعية: فقط ما وُوفق عليه بعد حفظ قيمه السابقة في «التراجع الجماعي»
+            return $this->action !== 'bulk_delete' && isset($this->payload['bulk_revert_session_id']);
+        }
+        if ($this->action === 'delete') {
+            return $this->model_type === 'field_visit';
         }
 
-        match($this->model_type) {
+        return in_array($this->model_type, ['field_visit', 'member', 'donation', 'member_image', 'note', 'note_attachment'], true);
+    }
+
+    /**
+     * التراجع عن طلب وافق عليه المسؤول («إعادة رفض»): يُعاد فقط ما غيّره الطلب، وفقط ما بقي كما تركه —
+     * لا يمحو تعديلاً حدث بعد الموافقة.
+     *
+     * @return string|null ملاحظة عمّا بقي دون إعادة لأنه تغيّر بعد الموافقة
+     * @throws \DomainException إن لم يبقَ شيء يمكن إعادته
+     */
+    public function undo(): ?string
+    {
+        if (in_array($this->action, self::BULK_ACTIONS, true)) {
+            return $this->undoBulk();
+        }
+
+        return match($this->model_type) {
             'field_visit'         => $this->undoFieldVisit(),
             'member'              => $this->undoMember(),
             'donation'            => $this->undoDonation(),
@@ -613,7 +619,43 @@ class PendingChange extends Model
         };
     }
 
-    private function undoFieldVisit(): void
+    private function undoBulk(): ?string
+    {
+        $session = BulkRevertSession::find($this->payload['bulk_revert_session_id'] ?? 0);
+        if (! $session || $this->action === 'bulk_delete') {
+            throw new \DomainException('لا يمكن إرجاع بيانات هذا الطلب الجماعي تلقائياً.');
+        }
+        if ($session->isReverted()) {
+            return null; // تُرُوجع عنه من صفحة «التراجع الجماعي»
+        }
+
+        ['skipped' => $skipped] = BulkRevertService::revert($session);
+
+        return $skipped ? "بقي {$skipped} مستفيد كما هم لأن بياناتهم تغيّرت بعد الموافقة." : null;
+    }
+
+    /**
+     * @param array<string, array{restore: array, kept: string[]}> $plans خطة كل جزء (member، scores، payment…)
+     * @throws \DomainException إن لم يبقَ ما يُعاد
+     */
+    private static function revertNote(array $plans, array $labels): ?string
+    {
+        $restored = $kept = [];
+        foreach ($plans as $part => $plan) {
+            $name = fn ($key) => $labels[$part === 'member' ? $key : "{$part}.{$key}"] ?? $labels[$key] ?? $key;
+            $restored = array_merge($restored, array_map($name, array_keys($plan['restore'])));
+            $kept     = array_merge($kept, array_map($name, $plan['kept']));
+        }
+        $kept = implode('، ', array_unique($kept));
+
+        if (! $restored && $kept !== '') {
+            throw new \DomainException("لا شيء لإعادته: كل ما غيّره الطلب تغيّر بعد الموافقة ({$kept}).");
+        }
+
+        return $kept !== '' ? "بقي كما هو ما تغيّر بعد الموافقة: {$kept}." : null;
+    }
+
+    private function undoFieldVisit(): ?string
     {
         $p      = $this->payload  ?? [];
         $o      = $this->getAttribute('original') ?? [];
@@ -624,18 +666,14 @@ class PendingChange extends Model
         } elseif ($this->action === 'update') {
             $visit = \App\Models\FieldVisit::find($this->model_id);
             if ($visit && !empty($o)) {
-                $visit->update([
-                    'field_visit_status_id' => $o['field_visit_status_id'] ?? null,
-                    'house_type_id'         => $o['house_type_id']         ?? null,
-                    'house_condition_id'    => $o['house_condition_id']    ?? null,
-                    'visit_date'            => $o['visit_date']            ?? null,
-                    'visitor'               => $o['visitor']               ?? null,
-                    'estimated_amount'      => $o['estimated_amount']      ?? null,
-                    'amount_reason'         => $o['amount_reason']         ?? null,
-                    'notes'                 => $o['notes']                 ?? null,
-                    'has_video'             => (bool) ($o['has_video']          ?? false),
-                    'has_special_case'      => (bool) ($o['has_special_case']   ?? false),
-                ]);
+                $requested = $this->fieldVisitData();
+                $plan = RevertPlan::make($o, $requested, $visit->only(array_keys($requested)));
+                $note = self::revertNote(['member' => $plan], self::fieldVisitFieldLabels());
+                if ($plan['restore']) {
+                    $visit->update($plan['restore']);
+                }
+
+                return $note;
             }
         } elseif ($this->action === 'delete') {
             // Re-create the deleted field visit from its payload
@@ -655,58 +693,64 @@ class PendingChange extends Model
             }
         }
 
+        return null;
     }
 
-    private function undoMember(): void
+    private function undoMember(): ?string
     {
         $o = $this->getAttribute('original') ?? [];
 
         if ($this->action === 'create') {
-            Member::find($this->model_id)?->delete();
-            return;
+            if ($member = Member::find($this->model_id)) {
+                DeletedMember::archive($member, Auth::id()); // مثل أي حذف: تبقى نسخة في الأرشيف
+                $member->delete();
+            }
+            return null;
         }
 
         if ($this->action !== 'update' || empty($o)) {
-            return; // delete action: cannot restore (record is gone from DB)
+            return null; // delete action: cannot restore (record is gone from DB)
         }
 
         $member = Member::find($this->model_id);
-        if (!$member) return;
+        if (!$member) return null;
 
-        // Restore top-level member fields
-        $restorable = array_intersect_key($o, array_flip([
-            'full_name', 'age', 'gender', 'mother_name', 'national_id',
-            'verification_status_id', 'final_status_id', 'dossier_number',
-            'current_address', 'region_id', 'sector_id', 'marital_status', 'disease_type',
-            'phone', 'phone2', 'network', 'provider_status', 'job', 'housing_status_id',
-            'dependents_count', 'payments_count', 'notes', 'illness_details', 'special_cases',
-            'special_cases_description', 'sham_cash_account', 'other_association',
-            'representative_id', 'data_entry_name', 'delegate', 'second_person', 'association_id', 'estimated_amount',
-        ]));
-        if (!empty($restorable)) {
-            $member->update($restorable);
+        $requested = $this->memberRequestData();
+        $before    = $this->memberOriginalParts();
+        $current   = [
+            'member'     => $member->only(array_keys($requested['member'])),
+            'scores'     => $member->scores?->only(array_keys($requested['scores'])) ?? [],
+            'payment'    => $member->paymentInfo?->only(array_keys($requested['payment'])) ?? [],
+            'payment_ai' => $member->paymentInfoAI?->only(array_keys($requested['payment_ai'])) ?? [],
+        ];
+        $plans = [];
+        foreach ($requested as $part => $values) {
+            $plans[$part] = RevertPlan::make($before[$part], $values, $current[$part]);
+        }
+        $note = self::revertNote($plans, self::memberFieldLabels());
+
+        $memberRestore = $plans['member']['restore'];
+        if ($restore = $plans['scores']['restore']) {
+            $scores = $member->scores ?? new MemberScore(['member_id' => $member->id]);
+            $scores->fill($restore);
+            $scores->total_score = self::totalScore($scores);
+            $scores->save();
+            $memberRestore += ['score' => $scores->total_score, 'estimated_amount' => $scores->total_score * 500];
+        }
+        if ($memberRestore) {
+            $member->update($memberRestore);
+        }
+        if ($restore = $plans['payment']['restore']) {
+            ($member->paymentInfo ?? new PaymentInfo(['member_id' => $member->id]))->fill($restore)->save();
+        }
+        if ($restore = $plans['payment_ai']['restore']) {
+            ($member->paymentInfoAI ?? new PaymentInfoAI(['member_id' => $member->id]))->fill($restore)->save();
         }
 
-        // Restore scores
-        if (!empty($o['scores'])) {
-            $s = $member->scores ?? new MemberScore(['member_id' => $member->id]);
-            $s->fill(array_merge($o['scores'], ['member_id' => $member->id]))->save();
-        }
-
-        // Restore payment info
-        if (!empty($o['payment'])) {
-            $pay = $member->paymentInfo ?? new PaymentInfo(['member_id' => $member->id]);
-            $pay->fill(array_merge($o['payment'], ['member_id' => $member->id]))->save();
-        }
-
-        // Restore payment AI info
-        if (!empty($o['payment_ai'])) {
-            $payAI = $member->paymentInfoAI ?? new PaymentInfoAI(['member_id' => $member->id]);
-            $payAI->fill(array_merge($o['payment_ai'], ['member_id' => $member->id]))->save();
-        }
+        return $note;
     }
 
-    private function undoDonation(): void
+    private function undoDonation(): ?string
     {
         $o = $this->getAttribute('original') ?? [];
 
@@ -715,12 +759,68 @@ class PendingChange extends Model
         } elseif ($this->action === 'update' && !empty($o)) {
             $donation = Donation::find($this->model_id);
             if ($donation) {
-                $donation->update(array_intersect_key($o, array_flip([
-                    'member_id', 'amount', 'donation_month', 'type',
-                    'status', 'reference_number', 'notes',
-                ])));
+                $keys = ['member_id', 'amount', 'donation_month', 'type', 'status', 'reference_number', 'notes'];
+                $plan = RevertPlan::make(Arr::only($o, $keys), Arr::only($this->payload ?? [], $keys), $donation->only($keys));
+                $note = self::revertNote(['member' => $plan], self::donationFieldLabels());
+                if ($plan['restore']) {
+                    $donation->update($plan['restore']);
+                }
+
+                return $note;
             }
         }
+
+        return null;
+    }
+
+    /** ما يطلبه طلب تعديل المستفيد، بأجزائه — فقط ما في الطلب (طلب قديم بلا نقاط لا يصفّر النقاط) */
+    private function memberRequestData(): array
+    {
+        $p = $this->payload ?? [];
+        [$memberData, $scoresData] = $this->memberData();
+
+        return [
+            'member'     => array_intersect_key(Arr::except($memberData, ['score', 'estimated_amount']), $p),
+            'scores'     => isset($p['scores']) ? array_intersect_key(Arr::except($scoresData, ['total_score']), $p['scores']) : [],
+            'payment'    => array_filter($p['payment'] ?? [], fn ($value) => $value !== null),
+            'payment_ai' => array_filter($p['payment_ai'] ?? [], fn ($value) => $value !== null),
+        ];
+    }
+
+    /** بيانات المستفيد وقت إرسال الطلب، بالأجزاء نفسها */
+    private function memberOriginalParts(): array
+    {
+        $o = $this->getAttribute('original') ?? [];
+
+        return [
+            'member'     => Arr::except($o, ['scores', 'payment', 'payment_ai']),
+            'scores'     => $o['scores'] ?? [],
+            'payment'    => $o['payment'] ?? [],
+            'payment_ai' => $o['payment_ai'] ?? [],
+        ];
+    }
+
+    private static function totalScore(MemberScore $scores): int
+    {
+        return max(0, (int) $scores->work_score + (int) $scores->housing_score + (int) $scores->dependents_score
+            + (int) $scores->dependent_status_score + (int) $scores->illness_score + (int) $scores->special_cases_score
+            + (int) $scores->score_addition - (int) $scores->score_deduction);
+    }
+
+    /** حقول الجولة التي في الطلب — طلب «تعديل المبلغ» فيه المبلغ والسبب فقط، فلا يمسّ باقي الجولة */
+    private function fieldVisitData(): array
+    {
+        $data = Arr::only($this->payload ?? [], [
+            'field_visit_status_id', 'house_type_id', 'house_condition_id', 'visit_date', 'visitor',
+            'estimated_amount', 'amount_reason', 'notes', 'has_video', 'has_special_case',
+        ]);
+        foreach (['has_video', 'has_special_case'] as $flag) {
+            if (array_key_exists($flag, $data)) {
+                $data[$flag] = (bool) $data[$flag];
+            }
+        }
+
+        return $data;
     }
 
     private function undoMemberImage(): void
@@ -769,6 +869,72 @@ class PendingChange extends Model
             }
             return;
         }
+
+        [$memberData, $scoresData] = $this->memberData();
+        $payment   = $p['payment']    ?? [];
+        $paymentAI = $p['payment_ai'] ?? [];
+
+        $this->ensureUniqueMemberFields($memberData);
+
+        if ($this->action === 'create') {
+            $member = Member::create($memberData);
+            $this->updateQuietly(['model_id' => $member->id]);
+            MemberScore::create(array_merge($scoresData, ['member_id' => $member->id]));
+            PaymentInfo::create(array_merge([
+                'member_id'       => $member->id,
+                'iban'            => $payment['iban']            ?? null,
+                'barcode'         => $payment['barcode']         ?? null,
+                'iban_image'      => $payment['iban_image']      ?? null,
+                'barcode_image'   => $payment['barcode_image']   ?? null,
+                'recipient_name'  => $payment['recipient_name']  ?? null,
+                'data_entry_name' => $payment['data_entry_name'] ?? null,
+            ]));
+            PaymentInfoAI::create([
+                'member_id'      => $member->id,
+                'iban'           => $paymentAI['iban']           ?? null,
+                'barcode'        => $paymentAI['barcode']        ?? null,
+                'recipient_name' => $paymentAI['recipient_name'] ?? null,
+            ]);
+            if (!empty($p['association_ids'])) {
+                $member->associations()->sync($p['association_ids']);
+            }
+        } elseif ($this->action === 'update') {
+            $member = Member::findOrFail($this->model_id);
+
+            // يُطبَّق ما غيّره الطلب فقط: حقل لم يمسّه صاحب الطلب لا تعود قيمته القديمة (وقت إرسال الطلب)
+            // فوق تعديل حدث بعدها — مثل عملية جماعية أو تعديل المسؤول بين الطلب والموافقة
+            $requested = $this->memberRequestData();
+            $before    = $this->memberOriginalParts();
+            $changes   = array_map(fn ($part) => RevertPlan::changed($requested[$part], $before[$part]), array_combine(array_keys($requested), array_keys($requested)));
+
+            $memberChanges = $changes['member'];
+            if ($changes['scores']) {
+                $scores = $member->scores ?? new MemberScore(['member_id' => $member->id]);
+                $scores->fill($changes['scores']);
+                $scores->total_score = self::totalScore($scores);
+                $scores->save();
+                $memberChanges += ['score' => $scores->total_score, 'estimated_amount' => $scores->total_score * 500];
+            }
+            if ($memberChanges) {
+                $member->update($memberChanges);
+            }
+            if ($changes['payment']) {
+                ($member->paymentInfo ?? new PaymentInfo(['member_id' => $member->id]))->fill($changes['payment'])->save();
+            }
+            if ($changes['payment_ai']) {
+                ($member->paymentInfoAI ?? new PaymentInfoAI(['member_id' => $member->id]))->fill($changes['payment_ai'])->save();
+            }
+
+            if (isset($p['association_ids'])) {
+                $member->associations()->sync($p['association_ids']);
+            }
+        }
+    }
+
+    /** بيانات المستفيد ونقاطه كما في الطلب @return array{0: array, 1: array} */
+    private function memberData(): array
+    {
+        $p = $this->payload ?? [];
 
         // Scores
         $scores = $p['scores'] ?? [];
@@ -838,63 +1004,7 @@ class PendingChange extends Model
             'score_addition_reason'  => $scoreAdditionReason,
         ];
 
-        $payment   = $p['payment']    ?? [];
-        $paymentAI = $p['payment_ai'] ?? [];
-
-        $this->ensureUniqueMemberFields($memberData);
-
-        if ($this->action === 'create') {
-            $member = Member::create($memberData);
-            $this->updateQuietly(['model_id' => $member->id]);
-            MemberScore::create(array_merge($scoresData, ['member_id' => $member->id]));
-            PaymentInfo::create(array_merge([
-                'member_id'       => $member->id,
-                'iban'            => $payment['iban']            ?? null,
-                'barcode'         => $payment['barcode']         ?? null,
-                'iban_image'      => $payment['iban_image']      ?? null,
-                'barcode_image'   => $payment['barcode_image']   ?? null,
-                'recipient_name'  => $payment['recipient_name']  ?? null,
-                'data_entry_name' => $payment['data_entry_name'] ?? null,
-            ]));
-            PaymentInfoAI::create([
-                'member_id'      => $member->id,
-                'iban'           => $paymentAI['iban']           ?? null,
-                'barcode'        => $paymentAI['barcode']        ?? null,
-                'recipient_name' => $paymentAI['recipient_name'] ?? null,
-            ]);
-            if (!empty($p['association_ids'])) {
-                $member->associations()->sync($p['association_ids']);
-            }
-        } elseif ($this->action === 'update') {
-            $member = Member::findOrFail($this->model_id);
-            $member->update($memberData);
-
-            $s = $member->scores ?? new MemberScore(['member_id' => $member->id]);
-            $s->fill(array_merge($scoresData, ['member_id' => $member->id]))->save();
-
-            $pay = $member->paymentInfo ?? new PaymentInfo(['member_id' => $member->id]);
-            $pay->fill([
-                'member_id'       => $member->id,
-                'iban'            => $payment['iban']            ?? $pay->iban,
-                'barcode'         => $payment['barcode']         ?? $pay->barcode,
-                'iban_image'      => $payment['iban_image']      ?? $pay->iban_image,
-                'barcode_image'   => $payment['barcode_image']   ?? $pay->barcode_image,
-                'recipient_name'  => $payment['recipient_name']  ?? $pay->recipient_name,
-                'data_entry_name' => $payment['data_entry_name'] ?? $pay->data_entry_name,
-            ])->save();
-
-            $payAI = $member->paymentInfoAI ?? new PaymentInfoAI(['member_id' => $member->id]);
-            $payAI->fill([
-                'member_id'      => $member->id,
-                'iban'           => $paymentAI['iban']           ?? $payAI->iban,
-                'barcode'        => $paymentAI['barcode']        ?? $payAI->barcode,
-                'recipient_name' => $paymentAI['recipient_name'] ?? $payAI->recipient_name,
-            ])->save();
-
-            if (isset($p['association_ids'])) {
-                $member->associations()->sync($p['association_ids']);
-            }
-        }
+        return [$memberData, $scoresData];
     }
 
     /**
@@ -1191,23 +1301,12 @@ class PendingChange extends Model
             return;
         }
 
-        $data = [
-            'field_visit_status_id' => $p['field_visit_status_id'] ?? null,
-            'house_type_id'         => $p['house_type_id']         ?? null,
-            'house_condition_id'    => $p['house_condition_id']    ?? null,
-            'visit_date'            => $p['visit_date']            ?? null,
-            'visitor'               => $p['visitor']               ?? null,
-            'estimated_amount'      => $p['estimated_amount']      ?? null,
-            'amount_reason'         => $p['amount_reason']         ?? null,
-            'notes'                 => $p['notes']                 ?? null,
-            'has_video'             => (bool) ($p['has_video']          ?? false),
-            'has_special_case'      => (bool) ($p['has_special_case']   ?? false),
-        ];
-
+        $data   = $this->fieldVisitData();
         $member = \App\Models\Member::find($p['member_id'] ?? null);
 
         if ($this->action === 'create') {
             if ($member) {
+                $data += ['has_video' => false, 'has_special_case' => false];
                 $data['created_by'] = $this->requested_by;
                 // من صفحة العمل الميداني فقط — طلبات نموذج صفحة العضو لا تحتاج هذا العمود
                 if (! empty($p['client_id'])) {
@@ -1218,8 +1317,11 @@ class PendingChange extends Model
             }
         } elseif ($this->action === 'update') {
             $visit = \App\Models\FieldVisit::find($this->model_id);
-            if ($visit) {
-                $visit->update($data);
+            // ما في الطلب وتغيّر فقط: طلب «تعديل المبلغ» لا يمسح الحالة والتاريخ والزائر،
+            // وحقل لم يغيّره الطلب لا تعود قيمته القديمة فوق تعديل أحدث
+            $changes = RevertPlan::changed($data, $this->getAttribute('original') ?? []);
+            if ($visit && $changes) {
+                $visit->update($changes);
             }
         }
     }
