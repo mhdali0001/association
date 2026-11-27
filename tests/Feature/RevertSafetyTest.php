@@ -33,6 +33,7 @@ beforeEach(function () {
         $table->unsignedBigInteger('final_status_id')->nullable();
         $table->integer('score')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
+        $table->integer('payments_count')->nullable();
         $table->timestamps();
     });
     Schema::create('member_scores', function (Blueprint $table) {
@@ -72,6 +73,7 @@ beforeEach(function () {
         $table->date('visit_date')->nullable();
         $table->string('visitor')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
+        $table->integer('payments_count')->nullable();
         $table->string('amount_reason')->nullable();
         $table->text('notes')->nullable();
         $table->boolean('has_video')->default(false);
@@ -335,4 +337,17 @@ it('allows an old activity log undo when nothing changed since', function () {
 
     $this->postJson(route('dashboard.revert-activity', $log))->assertOk();
     expect($member->fresh()->phone)->toBe('0911');
+});
+
+it('approving an edit request keeps the payments count (the edit form shows it read-only and never sends it)', function () {
+    $member  = Member::create(['full_name' => 'زينب', 'notes' => 'قديم', 'payments_count' => 5]);
+    $request = PendingChange::create([
+        'model_type' => 'member', 'model_id' => $member->id, 'action' => 'update', 'requested_by' => auth()->id(),
+        'original'   => ['full_name' => 'زينب', 'notes' => 'قديم', 'payments_count' => 5, 'scores' => [], 'payment' => [], 'payment_ai' => []],
+        'payload'    => ['full_name' => 'زينب', 'notes' => 'جديد', 'payments_count' => null, 'scores' => [], 'payment' => [], 'payment_ai' => []],
+    ]);
+
+    $request->apply();
+
+    expect($member->fresh()->notes)->toBe('جديد')->and($member->fresh()->payments_count)->toBe(5);
 });

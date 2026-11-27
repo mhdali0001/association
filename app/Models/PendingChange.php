@@ -780,7 +780,8 @@ class PendingChange extends Model
         [$memberData, $scoresData] = $this->memberData();
 
         return [
-            'member'     => array_intersect_key(Arr::except($memberData, ['score', 'estimated_amount']), $p),
+            // عدد الدفعات يُدار من صفحة الدفعات: طلبات التعديل القديمة أرسلته فارغاً لأن النموذج يعرضه للقراءة فقط
+            'member'     => array_intersect_key(Arr::except($memberData, ['score', 'estimated_amount', 'payments_count']), $p),
             'scores'     => isset($p['scores']) ? array_intersect_key(Arr::except($scoresData, ['total_score']), $p['scores']) : [],
             'payment'    => array_filter($p['payment'] ?? [], fn ($value) => $value !== null),
             'payment_ai' => array_filter($p['payment_ai'] ?? [], fn ($value) => $value !== null),

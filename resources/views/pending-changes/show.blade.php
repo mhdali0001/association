@@ -77,6 +77,10 @@
             'other_association','representative_id','delegate','second_person',
             'data_entry_name','association_id','score','estimated_amount',
         ];
+        // طلب التعديل لا يغيّر عدد الدفعات (يُدار من صفحة الدفعات) — لا يُعرض كتغيير
+        if ($pendingChange->action === 'update') {
+            $topFields = array_values(array_diff($topFields, ['payments_count']));
+        }
         $scoreFields   = ['work_score','housing_score','dependents_score','dependent_status_score','illness_score','special_cases_score'];
         $paymentFields = ['iban','barcode','data_entry_name'];
     }

@@ -12,6 +12,7 @@
 @endphp
 
 @php
+    if (! function_exists('sectionHeader')) {
     function sectionHeader(string $title, string $icon, string $from, string $to, string $textColor): string {
         return '<div class="flex items-center gap-3 mb-5">
             <div class="w-8 h-8 rounded-xl bg-gradient-to-br '.$from.' '.$to.' flex items-center justify-center shadow-sm">
@@ -20,6 +21,7 @@
             <h2 class="text-sm font-black '.$textColor.' uppercase tracking-wide">'.$title.'</h2>
             <div class="flex-1 h-px bg-gradient-to-l '.$from.' '.$to.' opacity-20"></div>
         </div>';
+    }
     }
 @endphp
 

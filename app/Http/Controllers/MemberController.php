@@ -1503,7 +1503,10 @@ class MemberController extends Controller
             'job'                       => $request->input('job'),
             'housing_status_id'         => $request->input('housing_status_id') ?: null,
             'dependents_count'          => $request->input('dependents_count'),
-            'payments_count'            => $request->input('payments_count') !== '' ? $request->input('payments_count') : null,
+            // في التعديل لا يُرسل النموذج عدد الدفعات (للقراءة فقط): يبقى كما هو
+            'payments_count'            => $member && ! $request->has('payments_count')
+                                              ? $member->payments_count
+                                              : ($request->input('payments_count') !== '' ? $request->input('payments_count') : null),
             'notes'                     => $request->input('notes') ?: null,
             'illness_details'           => $request->input('illness_details'),
             'special_cases'             => $request->boolean('special_cases'),
@@ -1847,7 +1850,8 @@ class MemberController extends Controller
             'job'                        => $data['job'] ?? null,
             'housing_status_id'          => $data['housing_status_id'] ?? null,
             'dependents_count'           => $data['dependents_count'] ?? null,
-            'payments_count'             => $data['payments_count'] ?? null,
+            // عدد الدفعات يُدار من صفحة الدفعات، ونموذج التعديل يعرضه للقراءة فقط ولا يرسله: لا يُمسح عند الحفظ
+            'payments_count'             => $request->has('payments_count') ? ($data['payments_count'] ?? null) : $member->payments_count,
             'notes'                      => $data['notes'] ?? null,
             'illness_details'            => $data['illness_details'] ?? null,
             'special_cases'              => $request->boolean('special_cases'),
