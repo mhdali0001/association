@@ -57,8 +57,7 @@
     function person(p, mode) {
         const who = '<div class="who">' + esc(p.name) + (p.dossier ? '<small>إضبارة ' + esc(p.dossier) + '</small>' : '') + '</div>';
         if (mode === 'skip') {
-            const reasons = { changed: 'تغيّرت هذه الحقول عنده بعد العملية — يبقى كما هو', missing: 'حُذف المستفيد بعد العملية' };
-            return '<div class="rv-person">' + who + '<div class="rv-reason">' + esc(reasons[p.status] || '') + '</div></div>';
+            return '<div class="rv-person">' + who + '<div class="rv-reason">' + esc(p.reason || '') + '</div></div>';
         }
         const changes = (p.changes || []).map((c) =>
             '<div class="rv-change">' + esc(c.label) + ': <span class="from">' + esc(c.now) + '</span> ← <span class="to">' + esc(c.before) + '</span></div>'
@@ -92,8 +91,16 @@
                 if (data.samples.length) {
                     html += '<div class="rv-title">أمثلة لما سيُعاد (القيمة الآن ← القيمة بعد التراجع)</div>' + data.samples.map((p) => person(p, 'ok')).join('');
                 }
+                if (data.skip > 0) {
+                    const why = [
+                        data.held ? data.held.toLocaleString('ar') + ' غيّرتهم عمليات أحدث — يمكن إعادتهم بعد التراجع عنها' : '',
+                        data.changed ? data.changed.toLocaleString('ar') + ' تغيّرت بياناتهم بعد العملية' : '',
+                        data.missing ? data.missing.toLocaleString('ar') + ' حُذفوا' : '',
+                    ].filter(Boolean);
+                    html += '<div class="rv-warn"><b>لماذا يُترك ' + data.skip.toLocaleString('ar') + ':</b> ' + esc(why.join('، و')) + '.</div>';
+                }
                 if (data.skipped.length) {
-                    html += '<div class="rv-title">سيُتركون كما هم' + (data.skip > data.skipped.length ? ' (أول ' + data.skipped.length + ')' : '') + '</div>'
+                    html += '<div class="rv-title">سيُتركون كما هم' + (data.skip > data.skipped.length ? ' (أول ' + data.skipped.length + ' — القائمة الكاملة في صفحة العملية)' : '') + '</div>'
                         + data.skipped.map((p) => person(p, 'skip')).join('');
                 }
                 body.innerHTML = html;
@@ -117,7 +124,8 @@
                 .then((r) => r.json().catch(() => ({ success: r.ok })))
                 .then((data) => {
                     if (data.success !== false) {
-                        location.reload(); // الرسالة تظهر أعلى الصفحة
+                        // من لم يُعَد يُعرض مع السبب؛ وإلا تُحدَّث الصفحة — والرسالة تظهر أعلاها
+                        if (data.report_url) location.href = data.report_url; else location.reload();
                     } else {
                         body.innerHTML = '<div class="rv-block">' + esc(data.message || 'حدث خطأ أثناء التراجع.') + '</div>';
                         confirm.hidden = true;

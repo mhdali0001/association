@@ -10,6 +10,12 @@
     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
     </svg>
-    تراجع عن العملية
+    {{ ($info['held'] ?? 0) ? 'تراجع عن المتاحين (' . number_format($info['free']) . ')' : 'تراجع عن العملية' }}
 </button>
+@if($info['held'] ?? 0)
+<p class="text-xs text-gray-400 leading-relaxed max-w-xs mt-1">
+    {{ number_format($info['held']) }} غيّرتهم عمليات أحدث ({{ implode('، ', array_map(fn ($id) => "#{$id}", $info['holders'])) }}) ويُتركون —
+    <a href="{{ route('bulk-revert.show', [$session, 'status' => 'held']) }}" class="font-semibold text-blue-600 hover:text-blue-800">عرضهم</a>
+</p>
+@endif
 @endif

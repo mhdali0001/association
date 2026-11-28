@@ -43,6 +43,7 @@
         'reverted' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
         'missing'  => 'bg-gray-100 text-gray-500 border-gray-200',
         'unrestored' => 'bg-red-50 text-red-800 border-red-200',
+        'held'     => 'bg-amber-50 text-amber-700 border-amber-200',
     ];
     $labels  = \App\Services\BulkRevertService::STATUS_LABELS;
     $filterUrl = fn ($value) => route('bulk-revert.show', array_filter(['session' => $session->id, 'status' => $value, 'q' => $search]));
@@ -84,6 +85,13 @@
     @if($active && $info['blocker'])
     <p class="mt-3 bg-gray-50 rounded-xl px-4 py-2.5 text-xs text-gray-500"><span class="font-bold text-gray-600">التراجع غير متاح:</span> {{ $info['blocker'] }}</p>
     @endif
+    @if($active && ! $info['blocker'] && $info['held'])
+    <p class="mt-3 bg-amber-50 rounded-xl px-4 py-2.5 text-xs text-amber-700">
+        <span class="font-bold">{{ number_format($info['held']) }} من مستفيدي هذه العملية غيّرتهم عمليات أحدث</span>
+        ({{ implode('، ', array_map(fn ($id) => "#{$id}", $info['holders'])) }}):
+        يُتركون عند التراجع حتى لا يُمحى تعديلها، ويمكن إعادتهم بعد التراجع عنها. ويُعاد الباقون ({{ number_format($info['free']) }}).
+    </p>
+    @endif
     @if($legacy)
     <p class="mt-3 bg-amber-50 rounded-xl px-4 py-2.5 text-xs text-amber-700"><span class="font-bold">عملية قديمة:</span> لم تُحفظ قيمها بعد التنفيذ، فعمود «بعد العملية» فارغ، ولا يُعرف من تغيّرت بياناته بعدها — التراجع يعيد الجميع إلى ما كانوا عليه قبلها.</p>
     @endif
@@ -93,6 +101,12 @@
         <a href="{{ $filterUrl(null) }}" class="text-xs font-bold px-3 py-1.5 rounded-xl border {{ $status === '' ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50' }}">
             الكل {{ number_format($counts->sum()) }}
         </a>
+        @php($notRestored = collect(\App\Services\BulkRevertService::NOT_RESTORED)->sum(fn ($s) => $counts[$s] ?? 0))
+        @if($notRestored)
+            <a href="{{ $filterUrl('not_restored') }}" class="text-xs font-bold px-3 py-1.5 rounded-xl border {{ $status === 'not_restored' ? 'bg-gray-800 text-white border-gray-800' : 'bg-red-50 text-red-800 border-red-200' }}">
+                لم يُعَد {{ number_format($notRestored) }}
+            </a>
+        @endif
         @foreach($labels as $key => $label)
             @if($counts[$key] ?? 0)
             <a href="{{ $filterUrl($key) }}" class="text-xs font-bold px-3 py-1.5 rounded-xl border {{ $status === $key ? 'bg-gray-800 text-white border-gray-800' : $statusStyles[$key] }}">
@@ -120,7 +134,7 @@
     <button type="button"
             onclick="openRevertPreview({ title: 'التراجع عن العملية #{{ $session->id }}', previewUrl: '{{ route('bulk-revert.preview', $session) }}', revertUrl: '{{ route('bulk-revert.revert', $session) }}' })"
             class="text-sm font-bold px-4 py-2.5 rounded-xl bg-rose-600 text-white transition-colors revert-all">
-        تراجع عن الكل
+        {{ $info['held'] ? 'تراجع عن المتاحين (' . number_format($info['free']) . ')' : 'تراجع عن الكل' }}
     </button>
     @endif
 </div>
@@ -170,6 +184,7 @@
                     @endforeach
                     <td class="px-4 py-3">
                         <span class="inline-flex text-xs font-bold px-2.5 py-1 rounded-full border {{ $statusStyles[$row['status']] ?? '' }}">{{ $labels[$row['status']] ?? $row['status'] }}</span>
+                        @if($row['reason'])<p class="text-xs text-gray-500 mt-1 leading-relaxed max-w-xs">{{ $row['reason'] }}</p>@endif
                     </td>
                 </tr>
                 @endforeach
@@ -201,6 +216,7 @@
                     </div>
                     <span class="inline-flex shrink-0 text-xs font-bold px-2.5 py-1 rounded-full border {{ $statusStyles[$row['status']] ?? '' }}">{{ $labels[$row['status']] ?? $row['status'] }}</span>
                 </div>
+                @if($row['reason'])<p class="text-xs text-gray-500 mt-1 leading-relaxed">{{ $row['reason'] }}</p>@endif
                 <dl class="rv-values">
                     @foreach($row['changes'] as $change)
                         @if(count($row['changes']) > 1)<div class="rv-field">{{ $change['label'] }}</div>@endif

@@ -68,12 +68,15 @@ class BulkRevertController extends Controller
         $status = (string) $request->get('status', '');
         $search = trim((string) $request->get('q', ''));
         $rows   = $all
-            ->when($status !== '', fn ($c) => $c->where('status', $status))
+            // «لم يُعَد»: كل من تُرك، لأي سبب — تفتح عليه الصفحة بعد التراجع
+            ->when($status === 'not_restored', fn ($c) => $c->whereIn('status', BulkRevertService::NOT_RESTORED))
+            ->when($status !== '' && $status !== 'not_restored', fn ($c) => $c->where('status', $status))
             ->when($search !== '', fn ($c) => $c->filter(fn ($r) => str_contains($r['name'], $search) || (string) $r['dossier'] === $search))
             ->values();
 
         $page = LengthAwarePaginator::resolveCurrentPage();
-        $rows = new LengthAwarePaginator($rows->forPage($page, 50)->values(), $rows->count(), 50, $page, [
+        // سبب عدم الإعادة يُحسب للصفحة المعروضة فقط
+        $rows = new LengthAwarePaginator(collect(BulkRevertService::explain($session, $rows->forPage($page, 50)->values()->all())), $rows->count(), 50, $page, [
             'path'  => $request->url(),
             'query' => $request->query(),
         ]);
@@ -102,7 +105,7 @@ class BulkRevertController extends Controller
                 : back()->with('error', 'لم تحدد أي مستفيد.');
         }
         try {
-            ['restored' => $restored, 'skipped' => $skipped] = BulkRevertService::revert($session, $memberIds);
+            $result = BulkRevertService::revert($session, $memberIds);
         } catch (\DomainException $e) {
             return $request->ajax()
                 ? response()->json(['success' => false, 'message' => $e->getMessage()], 422)
@@ -110,17 +113,23 @@ class BulkRevertController extends Controller
         }
 
         $msg = ($memberIds === null ? "تم التراجع عن العملية #{$session->id}" : "تم التراجع جزئياً عن العملية #{$session->id}")
-            . ": أُعيدت بيانات {$restored} مستفيد.";
-        if ($skipped) {
-            $msg .= " وتُرك {$skipped} كما هم لأن هذه الحقول تغيّرت عندهم بعد العملية (أو حُذفوا).";
+            . ": أُعيدت بيانات {$result['restored']} مستفيد.";
+        $why = array_filter([
+            $result['held'] ? "{$result['held']} غيّرتهم عمليات أحدث (يمكن إعادتهم بعد التراجع عنها)" : null,
+            $result['changed'] ? "{$result['changed']} تغيّرت بياناتهم بعد العملية" : null,
+            $result['missing'] ? "{$result['missing']} حُذفوا" : null,
+        ]);
+        if ($why) {
+            $msg .= ' ولم يُعَد ' . $result['skipped'] . ': ' . implode('، و', $why) . ' — القائمة أدناه مع سبب كل مستفيد.';
         }
-
-        // الصفحة تُحدَّث بعد التراجع (قد يصبح التراجع عن عمليات أقدم ممكناً) فتظهر الرسالة أعلاها
         session()->flash('success', $msg);
 
+        // من لم يُعَد يُعرض بعد التراجع مع السبب؛ وإلا تُحدَّث الصفحة (قد يصبح التراجع عن عمليات أقدم ممكناً)
+        $report = $result['skipped'] ? route('bulk-revert.show', [$session, 'status' => 'not_restored']) : null;
+
         return $request->ajax()
-            ? response()->json(['success' => true, 'message' => $msg, 'restored' => $restored, 'skipped' => $skipped])
-            : back();
+            ? response()->json(['success' => true, 'message' => $msg, 'report_url' => $report] + $result)
+            : ($report ? redirect($report) : back());
     }
 
     public function export(BulkRevertSession $session)

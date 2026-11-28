@@ -326,18 +326,46 @@ it('undoes the operation for selected people only, then for the rest', function 
     expect($a->fresh()->region_id)->toBe(1)->and($b->fresh()->region_id)->toBe(2)->and($session->fresh()->isReverted())->toBeTrue();
 });
 
-it('lets an older operation be undone for people already undone in the newer one', function () {
-    $a = Member::create(['full_name' => 'أ', 'region_id' => 1]);
-    $b = Member::create(['full_name' => 'ب', 'region_id' => 1]);
+it('undoes the people a newer operation did not change, keeps the others with the reason, and finishes later', function () {
+    $a = Member::create(['full_name' => 'سمر', 'region_id' => 1]);
+    $b = Member::create(['full_name' => 'ايمان', 'region_id' => 1]);
     bulkEdit([$a->id, $b->id], ['region_id' => 2]);
-    bulkEdit([$a->id, $b->id], ['region_id' => 3]);
+    bulkEdit([$b->id], ['region_id' => 3]);
     [$older, $newer] = BulkRevertSession::orderBy('id')->get()->all();
 
-    $this->postJson(route('bulk-revert.revert', $newer), ['member_ids' => [$a->id]], ['X-Requested-With' => 'XMLHttpRequest'])->assertOk();
+    $this->get(route('bulk-revert.index'))->assertSee('تراجع عن المتاحين (1)')->assertSee("غيّرتهم عمليات أحدث (#{$newer->id})", false);
+    $this->getJson(route('bulk-revert.preview', $older))->assertOk()
+        ->assertJson(['blocker' => null, 'restore' => 1, 'skip' => 1, 'held' => 1])
+        ->assertJsonPath('skipped.0.name', 'ايمان')
+        ->assertJsonPath('skipped.0.reason', fn ($r) => str_contains($r, "غيّرته العملية الأحدث #{$newer->id}"));
 
-    undo($older)->assertStatus(422); // B is still changed by the newer one
-    $this->postJson(route('bulk-revert.revert', $older), ['member_ids' => [$a->id]], ['X-Requested-With' => 'XMLHttpRequest'])->assertOk();
-    expect($a->fresh()->region_id)->toBe(1)->and($b->fresh()->region_id)->toBe(3);
+    undo($older)->assertOk()
+        ->assertJson(['restored' => 1, 'held' => 1, 'skipped' => 1])
+        ->assertJsonPath('report_url', route('bulk-revert.show', [$older, 'status' => 'not_restored']));
+    expect($a->fresh()->region_id)->toBe(1)->and($b->fresh()->region_id)->toBe(3)
+        ->and($older->fresh()->isReverted())->toBeFalse(); // stays open for ايمان
+
+    // the report: who was not undone, and why
+    $this->get(route('bulk-revert.show', [$older, 'status' => 'not_restored']))->assertOk()
+        ->assertSee('ايمان')->assertDontSee('سمر')
+        ->assertSee("غيّرته العملية الأحدث #{$newer->id}", false);
+
+    undo($newer)->assertOk();
+    undo($older)->assertOk()->assertJson(['restored' => 1, 'held' => 0]);
+    expect($b->fresh()->region_id)->toBe(1)->and($older->fresh()->isReverted())->toBeTrue();
+});
+
+it('names what changed a person after the operation', function () {
+    $m = Member::create(['full_name' => 'لميس', 'region_id' => 1]);
+    bulkEdit([$m->id], ['region_id' => 2]);
+    $session = BulkRevertSession::sole();
+    $this->travel(1)->minutes();
+    $m->update(['region_id' => 5]);
+    \App\Services\ActivityLogger::log('updated', 'تعديل بيانات المستفيد: لميس', $m);
+
+    $this->getJson(route('bulk-revert.preview', $session))->assertOk()
+        ->assertJson(['restore' => 0, 'changed' => 1])
+        ->assertJsonPath('skipped.0.reason', fn ($r) => str_contains($r, 'عُدّل بعد العملية: تعديل بيانات المستفيد'));
 });
 
 it('shows the people of an operation with their values, filters them, and exports them', function () {

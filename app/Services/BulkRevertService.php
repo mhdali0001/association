@@ -59,15 +59,20 @@ class BulkRevertService
         'changed'  => 'تغيّرت بياناته بعد العملية',
         'missing'  => 'حُذف المستفيد',
         'reverted' => 'أُعيد',
+        'held'     => 'عدّلته عملية أحدث',
         'left'     => 'تُرك (تغيّر بعد العملية)',
         'unrestored' => 'لم يُعَد (التراجع القديم لم يشمل الجولات)',
     ];
 
+    /** من لم يُعَد، لأيّ سبب — لقائمة «لم يُعَد» بعد التراجع */
+    public const NOT_RESTORED = ['held', 'changed', 'left', 'missing', 'unrestored'];
+
     /**
      * يعيد ما غيّرته العملية — للجميع، أو للمستفيدين المحددين فقط ($memberIds).
+     * يُعاد كل من لم يتغيّر بعدها؛ ومن غيّرته عملية أحدث يبقى معلّقاً، فيُعاد بعد التراجع عن تلك العملية.
      *
-     * @return array{restored: int, skipped: int}
-     * @throws \DomainException إن تعذّر التراجع (السبب في الرسالة)
+     * @return array{restored: int, skipped: int, held: int, changed: int, missing: int}
+     * @throws \DomainException إن لم يكن هناك من يمكن إعادته (السبب في الرسالة)
      */
     public static function revert(BulkRevertSession $session, ?array $memberIds = null): array
     {
@@ -77,35 +82,51 @@ class BulkRevertService
                 throw new \DomainException($reason);
             }
 
-            $fields   = self::fieldsOf($session, $session->items()->first());
-            $restored = $skipped = 0;
-            $stamp    = ['at' => now()->toDateTimeString(), 'by' => Auth::id()];
+            $fields = self::fieldsOf($session, $session->items()->first());
+            $newer  = self::newerOverlapping($session, $fields);
+            $counts = ['restored' => 0, 'held' => 0, 'changed' => 0, 'missing' => 0];
+            $stamp  = ['at' => now()->toDateTimeString(), 'by' => Auth::id()];
 
-            self::items($session, $memberIds)->chunkById(500, function (Collection $items) use ($fields, $stamp, &$restored, &$skipped) {
-                $done = [];
-                foreach (self::evaluate($items, $fields) as $row) {
+            // عملية غيّرت حقول جدول المستفيدين فقط (كالحالة النهائية): من يعود إلى القيمة نفسها يُعاد باستعلام واحد
+            $columns = self::memberColumns($fields);
+            $simple  = $columns && ! in_array(self::SCORES, $fields, true) && ! self::visitColumns($fields) && ! self::paymentColumns($fields);
+
+            self::items($session, $memberIds)->chunkById(500, function (Collection $items) use ($fields, $newer, $stamp, $columns, $simple, &$counts) {
+                $done = []; $groups = [];
+                foreach (self::evaluate($items, $fields, self::heldBy($newer, $items->pluck('member_id')->all())) as $row) {
                     if ($row['status'] === 'restore') {
-                        self::restore($row['member'], $row['item'], $row['before'], $fields, $row['visit'], $row['createdVisit'], $row['payment']);
+                        if ($simple) {
+                            $groups[json_encode(Arr::only($row['before'], $columns))][] = $row['member']->id;
+                        } else {
+                            self::restore($row['member'], $row['item'], $row['before'], $fields, $row['visit'], $row['createdVisit'], $row['payment']);
+                        }
                         $done[] = $row['item'];
-                        $restored++;
-                    } elseif ($row['status'] !== 'reverted') {
-                        $skipped++; // تغيّر بعد العملية أو حُذف: يبقى كما هو
+                        $counts['restored']++;
+                    } elseif (isset($counts[$row['status']])) {
+                        $counts[$row['status']]++; // يبقى كما هو
                     }
+                }
+                foreach ($groups as $values => $ids) {
+                    Member::whereIn('id', $ids)->update(json_decode($values, true));
                 }
                 self::markReverted($done, $stamp);
             });
 
-            // تكتمل العملية حين لا يبقى فيها من يمكن إعادته
-            $left = $memberIds === null ? 0 : self::items($session)->where('member_snapshot', 'not like', '%"__reverted"%')->count();
-            if ($left === 0) {
+            // تكتمل العملية حين لا يبقى من ينتظر: من غيّرتهم عمليات أحدث تبقى العملية مفتوحة لأجلهم
+            $remaining = self::items($session)->where('member_snapshot', 'not like', '%"__reverted"%');
+            $stillHeld = $newer->isEmpty() ? 0 : (clone $remaining)->whereIn('member_id', self::heldQuery($newer))->count();
+            if ((clone $remaining)->count() === 0 || ($memberIds === null && $stillHeld === 0)) {
                 $session->update(['reverted_at' => now(), 'reverted_by' => Auth::id()]);
             }
 
+            $counts['skipped'] = $counts['held'] + $counts['changed'] + $counts['missing'];
             ActivityLogger::log('updated', ($memberIds === null ? 'تراجع جماعي: ' : 'تراجع جزئي: ')
-                . "{$session->display_description} ({$restored} مستفيد"
-                . ($skipped ? "، وتُرك {$skipped} تغيّرت بياناتهم بعد العملية" : '') . ')');
+                . "{$session->display_description} ({$counts['restored']} مستفيد"
+                . ($counts['held'] ? "، وتُرك {$counts['held']} غيّرتهم عمليات أحدث" : '')
+                . ($counts['changed'] ? "، و{$counts['changed']} تغيّرت بياناتهم بعد العملية" : '')
+                . ($counts['missing'] ? "، و{$counts['missing']} حُذفوا" : '') . ')');
 
-            return ['restored' => $restored, 'skipped' => $skipped];
+            return $counts;
         });
     }
 
@@ -118,15 +139,16 @@ class BulkRevertService
     {
         $first   = $session->items()->first();
         $fields  = self::fieldsOf($session, $first);
+        $newer   = self::newerOverlapping($session, $fields);
         $result  = [
             'blocker' => self::overview([$session], $memberIds)[$session->id]['blocker'],
             // عملية قديمة لم تُحفظ قيمها بعد التنفيذ: لا يُعرف من تغيّر بعدها، فيُعاد الجميع
             'legacy'  => self::isLegacy($first),
-            'restore' => 0, 'skip' => 0, 'samples' => [], 'skipped' => [],
+            'restore' => 0, 'skip' => 0, 'held' => 0, 'changed' => 0, 'missing' => 0, 'samples' => [], 'skipped' => [],
         ];
 
-        self::items($session, $memberIds)->chunkById(500, function (Collection $items) use ($fields, &$result) {
-            foreach (self::evaluate($items, $fields) as $row) {
+        self::items($session, $memberIds)->chunkById(500, function (Collection $items) use ($fields, $newer, &$result) {
+            foreach (self::evaluate($items, $fields, self::heldBy($newer, $items->pluck('member_id')->all())) as $row) {
                 if ($row['status'] === 'restore') {
                     $result['restore']++;
                     if (count($result['samples']) < 5) {
@@ -134,12 +156,14 @@ class BulkRevertService
                     }
                 } elseif ($row['status'] !== 'reverted') {
                     $result['skip']++;
+                    $result[$row['status']] = ($result[$row['status']] ?? 0) + 1;
                     if (count($result['skipped']) < 30) {
                         $result['skipped'][] = self::present($row, $fields);
                     }
                 }
             }
         });
+        $result['skipped'] = self::explain($session, $result['skipped']);
 
         return $result;
     }
@@ -162,16 +186,72 @@ class BulkRevertService
             ? ((self::visitColumns($fields) || self::paymentColumns($fields)) ? 'unrestored' : 'reverted')
             : null;
 
-        $session->items()->chunkById(500, function (Collection $items) use ($fields, $rows, $reverted, $oldUndo) {
-            foreach (self::evaluate($items, $fields) as $row) {
+        $newer = $reverted ? collect() : self::newerOverlapping($session, $fields);
+        $held  = self::heldBy($newer, null, $session);
+
+        $session->items()->chunkById(500, function (Collection $items) use ($fields, $rows, $reverted, $oldUndo, $held) {
+            foreach (self::evaluate($items, $fields, $held) as $row) {
                 if ($reverted && $row['status'] !== 'reverted') {
-                    $row['status'] = $oldUndo ?? 'left';
+                    $row['status'] = $oldUndo ?? (in_array($row['status'], ['changed', 'missing'], true) ? $row['status'] : 'left');
                 }
                 $rows->push(self::present($row, $fields));
             }
         });
 
         return $rows;
+    }
+
+    /**
+     * سبب عدم إعادة كل مستفيد (للعرض): العملية الأحدث التي غيّرته، أو آخر ما عدّله بعد العملية.
+     *
+     * @param array $rows صفوف من rows()/preview() — تُحسب الأسباب للصفحة المعروضة فقط
+     */
+    public static function explain(BulkRevertSession $session, array $rows): array
+    {
+        $holders = collect($rows)->pluck('held_by')->flatten()->unique()->values()->all();
+        $names   = $holders ? BulkRevertSession::whereIn('id', $holders)->get()->mapWithKeys(fn ($s) => [$s->id => $s->display_description]) : collect();
+
+        foreach ($rows as &$row) {
+            $row['reason'] = match ($row['status']) {
+                'held'               => self::heldReason($row['held_by'], $names),
+                'changed', 'left'    => self::lastChange($row['member_id'], $session->created_at),
+                'missing'            => 'حُذف المستفيد بعد العملية.',
+                'unrestored'         => 'التراجع القديم كان يعيد جدول المستفيدين فقط، لا الجولات الميدانية.',
+                default              => null,
+            };
+        }
+
+        return $rows;
+    }
+
+    private static function heldReason(array $sessionIds, Collection $names): string
+    {
+        $newest = $sessionIds[0];
+        $text   = "غيّرته العملية الأحدث #{$newest}" . ($names->has($newest) ? ' (' . Str::limit($names[$newest], 70) . ')' : '');
+        if (count($sessionIds) > 1) {
+            $text .= '، وكذلك ' . implode('، ', array_map(fn ($id) => "#{$id}", array_slice($sessionIds, 1)));
+        }
+
+        return $text . ' — يمكن إعادته بعد التراجع عنها.';
+    }
+
+    /** آخر ما عدّل المستفيد بعد العملية: طلب وُوفق عليه، أو تعديل مسجّل في سجل النشاط */
+    private static function lastChange(int $memberId, $since): string
+    {
+        $request = PendingChange::where('model_type', 'member')->where('model_id', $memberId)->where('status', 'approved')
+            ->where('reviewed_at', '>', $since)->latest('reviewed_at')->first(['id', 'reviewed_at']);
+        $log = \App\Models\ActivityLog::with('user:id,name')->where('subject_type', 'Member')->where('subject_id', $memberId)
+            ->where('action', 'updated')->where('created_at', '>', $since)->latest('id')->first(['id', 'description', 'created_at', 'user_id']);
+
+        if ($request && (! $log || $request->reviewed_at->gt($log->created_at))) {
+            return "عُدّل بعد العملية بطلب #{$request->id} (وُوفق عليه في {$request->reviewed_at->format('Y/m/d')}).";
+        }
+        if ($log) {
+            $who = $log->user?->name ? " — {$log->user->name}" : '';
+            return 'عُدّل بعد العملية: ' . Str::limit(Str::before($log->description, ':'), 40) . "{$who} في {$log->created_at->format('Y/m/d')}.";
+        }
+
+        return 'تغيّرت بياناته بعد العملية.';
     }
 
     /** وصف ما تضعه عملية «التعديل الجماعي»: «الحالة النهائية ← كامل1، المنطقة ← بدون» */
@@ -225,7 +305,7 @@ class BulkRevertService
      *
      * @return array<int, array> مع النماذج اللازمة للإعادة
      */
-    private static function evaluate(Collection $items, array $fields): array
+    private static function evaluate(Collection $items, array $fields, array $held = []): array
     {
         $ids      = $items->pluck('member_id')->all();
         $members  = Member::with('scores')->whereIn('id', $ids)->get()->keyBy('id');
@@ -250,15 +330,18 @@ class BulkRevertService
             $visit        = $visits->get($visitBefore['id'] ?? $visitAfter['id'] ?? 0) ?? $latest->get($item->member_id);
             $payment      = $payments->get($item->member_id);
 
+            $heldBy = $held[$item->member_id] ?? [];
             $status = match (true) {
                 isset($before['__reverted']) => 'reverted',
                 $member === null             => 'missing',
+                // غيّرته عملية جماعية أحدث على الحقل نفسه: يُعاد بعد التراجع عنها
+                $heldBy !== []               => 'held',
                 // تغيّرت بعد العملية: يبقى التعديل الأحدث
                 $after !== null && ! RevertPlan::same($after, self::state($member, $visit, $payment, $fields, $createdVisit)) => 'changed',
                 default                      => 'restore',
             };
 
-            $rows[] = compact('item', 'member', 'before', 'after', 'visit', 'createdVisit', 'payment', 'status');
+            $rows[] = compact('item', 'member', 'before', 'after', 'visit', 'createdVisit', 'payment', 'status', 'heldBy');
         }
 
         return $rows;
@@ -299,8 +382,57 @@ class BulkRevertService
             'name'      => $row['member']?->full_name ?? 'مستفيد محذوف',
             'dossier'   => $row['member']?->dossier_number,
             'status'    => $row['status'],
+            'held_by'   => $row['heldBy'] ?? [],
+            'reason'    => null, // explain() يملؤه للصفحة المعروضة
             'changes'   => $changes,
         ];
+    }
+
+    /** العمليات الأحدث النشطة التي غيّرت حقلاً من حقول هذه العملية، الأحدث أولاً */
+    private static function newerOverlapping(BulkRevertSession $session, array $fields): Collection
+    {
+        $newer = BulkRevertSession::whereNull('reverted_at')->where('id', '>', $session->id)->orderByDesc('id')->get(['id', 'operation', 'description']);
+        if ($newer->isEmpty()) {
+            return $newer;
+        }
+        $first = self::firstItems($newer->modelKeys());
+
+        return $newer->filter(fn ($s) => array_intersect(self::fieldsOf($s, $first->get($s->id)), $fields))->values();
+    }
+
+    /** مستفيدو العمليات الأحدث الذين لم يُتراجع عنهم فيها */
+    private static function heldQuery(Collection $newer)
+    {
+        return BulkRevertItem::select('member_id')->whereIn('session_id', $newer->modelKeys())
+            ->where('member_snapshot', 'not like', '%"__reverted"%');
+    }
+
+    /**
+     * من غيّرتهم العمليات الأحدث => أرقام تلك العمليات (الأحدث أولاً)
+     *
+     * @param array|null $memberIds هؤلاء فقط، أو كل مستفيدي $session
+     */
+    private static function heldBy(Collection $newer, ?array $memberIds, ?BulkRevertSession $session = null): array
+    {
+        if ($newer->isEmpty()) {
+            return [];
+        }
+        $held = [];
+        BulkRevertItem::whereIn('session_id', $newer->modelKeys())
+            ->where('member_snapshot', 'not like', '%"__reverted"%')
+            ->when($memberIds !== null, fn ($q) => $q->whereIn('member_id', $memberIds))
+            ->when($memberIds === null && $session, fn ($q) => $q->whereIn('member_id', BulkRevertItem::select('member_id')->where('session_id', $session->id)))
+            ->orderByDesc('session_id')
+            ->get(['session_id', 'member_id'])
+            ->each(function ($row) use (&$held) { $held[$row->member_id][] = $row->session_id; });
+
+        return $held;
+    }
+
+    private static function firstItems(array $sessionIds): Collection
+    {
+        return BulkRevertItem::whereIn('id', BulkRevertItem::selectRaw('MIN(id)')->whereIn('session_id', $sessionIds)->groupBy('session_id'))
+            ->get()->keyBy('session_id');
     }
 
     /** يعلّم المستفيدين الذين أُعيدوا، فلا يُعادون مرة ثانية ولا يمنعون التراجع عن عمليات أقدم */
@@ -326,22 +458,42 @@ class BulkRevertService
     /**
      * لكل عملية: الحقول التي يعيدها التراجع، وسبب عدم إمكانه (null = ممكن).
      *
+     * free: من يمكن إعادتهم (لم تغيّرهم عملية أحدث)، held: من غيّرتهم عمليات أحدث، holders: أرقام تلك العمليات.
+     *
      * @param array|null $memberIds للتراجع الجزئي: يُفحص هؤلاء المستفيدون فقط
-     * @return array<int, array{fields: string[], blocker: ?string}>
+     * @return array<int, array{fields: string[], blocker: ?string, free: int, held: int, holders: int[]}>
      */
     public static function overview(iterable $sessions, ?array $memberIds = null): array
     {
         $sessions = collect($sessions);
         $active   = BulkRevertSession::whereNull('reverted_at')->get(['id', 'operation', 'description']);
         $ids      = $active->pluck('id')->merge($sessions->pluck('id'))->unique()->values()->all();
-        $first    = BulkRevertItem::whereIn('id', BulkRevertItem::selectRaw('MIN(id)')->whereIn('session_id', $ids)->groupBy('session_id'))
-            ->get()->keyBy('session_id');
+        $first    = self::firstItems($ids);
         $fields   = $active->concat($sessions)->mapWithKeys(fn ($s) => [$s->id => self::fieldsOf($s, $first->get($s->id))]);
+        $members  = self::memberMap($ids);
 
-        return $sessions->mapWithKeys(fn (BulkRevertSession $session) => [$session->id => [
-            'fields'  => $fields[$session->id],
-            'blocker' => self::blocker($session, $fields, $first->get($session->id), $active, $memberIds),
-        ]])->all();
+        return $sessions->mapWithKeys(fn (BulkRevertSession $session) => [
+            $session->id => ['fields' => $fields[$session->id]] + self::assess($session, $fields, $first->get($session->id), $active, $memberIds, $members),
+        ])->all();
+    }
+
+    /**
+     * مستفيدو كل عملية ممن لم يُتراجع عنهم فيها، باستعلام واحد: [رقم العملية => [رقم المستفيد => true]]
+     */
+    private static function memberMap(array $sessionIds): array
+    {
+        $map = [];
+        DB::table('bulk_revert_items')->whereIn('session_id', $sessionIds)
+            ->selectRaw('session_id, member_id, CASE WHEN member_snapshot LIKE ? THEN 1 ELSE 0 END AS reverted', ['%"__reverted"%'])
+            ->get()
+            ->each(function ($row) use (&$map) {
+                $map[$row->session_id] ??= [];
+                if (! $row->reverted) {
+                    $map[$row->session_id][$row->member_id] = true;
+                }
+            });
+
+        return $map;
     }
 
     /** أسماء الحقول بالعربية */
@@ -455,34 +607,46 @@ class BulkRevertService
         }
     }
 
-    private static function blocker(BulkRevertSession $session, Collection $fields, ?BulkRevertItem $first, Collection $active, ?array $memberIds = null): ?string
+    /** @return array{blocker: ?string, free: int, held: int, holders: int[]} */
+    private static function assess(BulkRevertSession $session, Collection $fields, ?BulkRevertItem $first, Collection $active, ?array $memberIds, array $members): array
     {
+        $result = fn (?string $blocker, int $free = 0, int $held = 0, array $holders = []) => compact('blocker', 'free', 'held', 'holders');
+
         if ($session->reverted_at !== null) {
-            return 'تم التراجع عن هذه العملية مسبقاً.';
+            return $result('تم التراجع عن هذه العملية مسبقاً.');
         }
         $own = $fields[$session->id];
         if (! $first || ! $own) {
-            return 'لا توجد بيانات محفوظة لهذه العملية.';
+            return $result('لا توجد بيانات محفوظة لهذه العملية.');
         }
         if (! array_key_exists('__after', $first->member_snapshot ?? []) && (self::visitColumns($own) || self::paymentColumns($own))) {
-            return 'نُفّذت قبل حفظ القيم السابقة للجولات الميدانية ومعلومات الدفع، فلا يمكن إعادتها تلقائياً.';
+            return $result('نُفّذت قبل حفظ القيم السابقة للجولات الميدانية ومعلومات الدفع، فلا يمكن إعادتها تلقائياً.');
         }
 
-        // التراجع بالترتيب: عملية أحدث غيّرت الحقل نفسه لبعض المستفيدين أنفسهم تُلغى أولاً
-        $newer = $active->filter(fn ($s) => $s->id > $session->id && array_intersect($fields[$s->id], $own))->pluck('id');
-        if ($newer->isNotEmpty()) {
-            $conflicts = BulkRevertItem::whereIn('session_id', $newer)
-                ->whereIn('member_id', BulkRevertItem::select('member_id')->where('session_id', $session->id))
-                ->when($memberIds !== null, fn ($q) => $q->whereIn('member_id', $memberIds))
-                ->where('member_snapshot', 'not like', '%"__reverted"%') // من أُعيد في العملية الأحدث لم يعد يمنع
-                ->distinct()->orderByDesc('session_id')->pluck('session_id');
-            if ($conflicts->isNotEmpty()) {
-                return 'عمليات أحدث غيّرت الحقول نفسها لبعض المستفيدين أنفسهم: '
-                    . $conflicts->map(fn ($id) => "#{$id}")->implode('، ') . ' — تراجع عنها أولاً.';
+        // من ينتظر التراجع، ومن غيّرته منهم عملية أحدث على الحقل نفسه (يُترك حتى يُتراجع عنها)
+        $pending = $members[$session->id] ?? [];
+        if ($memberIds !== null) {
+            $pending = array_intersect_key($pending, array_flip($memberIds));
+        }
+        $heldSet = []; $holders = [];
+        foreach ($active->filter(fn ($s) => $s->id > $session->id && array_intersect($fields[$s->id], $own))->sortByDesc('id') as $newer) {
+            if ($overlap = array_intersect_key($pending, $members[$newer->id] ?? [])) {
+                $holders[] = $newer->id;
+                $heldSet  += $overlap;
             }
         }
+        $held = count($heldSet);
+        $free = count($pending) - $held;
 
-        return null;
+        if ($free === 0 && $held > 0) {
+            return $result('كل ' . ($memberIds === null ? 'مستفيدي هذه العملية' : 'المحددين') . ' غيّرتهم عمليات أحدث: '
+                . implode('، ', array_map(fn ($id) => "#{$id}", $holders)) . ' — لا أثر لها الآن عليهم؛ تراجع عن تلك أولاً إن أردت.', 0, $held, $holders);
+        }
+        if ($free === 0) {
+            return $result($memberIds === null ? 'لا يوجد من يمكن إعادته في هذه العملية.' : 'المحددون أُعيدوا مسبقاً.');
+        }
+
+        return $result(null, $free, $held, $holders);
     }
 
     /** الحقول التي غيّرتها العملية */
