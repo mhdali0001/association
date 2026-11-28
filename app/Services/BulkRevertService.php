@@ -202,7 +202,7 @@ class BulkRevertService
 
         return match (true) {
             $field === 'sham_cash_account'           => ['done' => 'تم', 'manual' => 'يدوي'][$value] ?? (string) $value,
-            $field === 'estimated_amount'            => number_format((float) $value) . ' ل.س',
+            in_array($field, ['estimated_amount', 'final_amount'], true) => number_format((float) $value) . ' ل.س',
             isset($lookups[$field])                  => $lookups[$field][$value] ?? "#{$value}",
             default                                  => Str::limit((string) $value, 60),
         };

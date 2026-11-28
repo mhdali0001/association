@@ -351,3 +351,18 @@ it('approving an edit request keeps the payments count (the edit form shows it r
 
     expect($member->fresh()->notes)->toBe('جديد')->and($member->fresh()->payments_count)->toBe(5);
 });
+
+it('an approved bulk request can set the final amount, and re-rejecting it undoes that', function () {
+    $m = Member::create(['full_name' => 'أ', 'estimated_amount' => 1000]);
+    FieldVisit::create(['member_id' => $m->id, 'estimated_amount' => 500]);
+    $request = PendingChange::create([
+        'model_type' => 'member', 'action' => 'bulk_update', 'requested_by' => auth()->id(),
+        'payload'    => ['member_ids' => [$m->id], 'count' => 1, 'fields' => ['final_amount' => 3000]],
+    ]);
+
+    $request->apply();
+    expect((float) $m->fresh()->estimated_amount)->toBe(2500.0);
+
+    $this->post(route('pending-changes.revoke', $request))->assertSessionHas('success');
+    expect((float) $m->fresh()->estimated_amount)->toBe(1000.0);
+});

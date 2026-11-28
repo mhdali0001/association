@@ -18,11 +18,22 @@ class BulkMemberUpdater
     public const FIELDS = [
         'network', 'marital_status', 'current_address', 'region_id', 'sector_id', 'housing_status_id',
         'verification_status_id', 'final_status_id', 'estimated_amount', 'payments_count', 'delegate',
-        'sham_cash_account', 'field_visit_status_id', 'fv_visitor', 'payment_data_entry_name',
+        'sham_cash_account', 'field_visit_status_id', 'fv_visitor', 'payment_data_entry_name', 'final_amount',
     ];
 
-    public static function apply(array $ids, array $data): void
+    /** الحقول التي تتغيّر فعلاً (للتراجع): «المبلغ النهائي» يغيّر المبلغ المقدر */
+    public static function changedFields(array $fields): array
     {
+        return array_values(array_unique(array_map(fn ($field) => $field === 'final_amount' ? 'estimated_amount' : $field, $fields)));
+    }
+
+    /**
+     * @return array{clamped: int} عدد من لم يصل مبلغه النهائي إلى المطلوب لأن مبلغ جولته الأخيرة أكبر منه
+     */
+    public static function apply(array $ids, array $data): array
+    {
+        $result = ['clamped' => 0];
+
         $visit = [];
         if (array_key_exists('field_visit_status_id', $data)) $visit['field_visit_status_id'] = $data['field_visit_status_id'];
         if (array_key_exists('fv_visitor', $data))            $visit['visitor']               = $data['fv_visitor'];
@@ -43,10 +54,30 @@ class BulkMemberUpdater
             PaymentInfo::whereIn('member_id', $ids)->update(['data_entry_name' => $data['payment_data_entry_name'] ?: null]);
         }
 
-        $memberData = Arr::except($data, ['field_visit_status_id', 'fv_visitor', 'payment_data_entry_name']);
+        $memberData = Arr::except($data, ['field_visit_status_id', 'fv_visitor', 'payment_data_entry_name', 'final_amount']);
         if ($memberData) {
             Member::whereIn('id', $ids)->update($memberData);
         }
+
+        // المبلغ النهائي = المبلغ المقدر + مبلغ آخر جولة: يُعدَّل المقدر لكل مستفيد حسب جولته، والجولة لا تُمس
+        if (array_key_exists('final_amount', $data)) {
+            $target  = (float) $data['final_amount'];
+            $visits  = self::latestVisits($ids);
+            $byValue = [];
+            foreach (Member::whereIn('id', $ids)->pluck('id') as $memberId) {
+                $estimated = round($target - (float) ($visits->get($memberId)?->estimated_amount ?? 0), 2);
+                if ($estimated < 0) { // مبلغ الجولة وحده أكبر من المطلوب
+                    $estimated = 0;
+                    $result['clamped']++;
+                }
+                $byValue[(string) $estimated][] = $memberId;
+            }
+            foreach ($byValue as $estimated => $memberIds) {
+                Member::whereIn('id', $memberIds)->update(['estimated_amount' => (float) $estimated]);
+            }
+        }
+
+        return $result;
     }
 
     /** آخر جولة لكل مستفيد (الأحدث إنشاءً كما في Member::latestFieldVisit)، مفهرسة برقم المستفيد */

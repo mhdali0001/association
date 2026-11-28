@@ -52,6 +52,7 @@ beforeEach(function () {
         $table->unsignedBigInteger('field_visit_status_id')->nullable();
         $table->date('visit_date')->nullable();
         $table->string('visitor')->nullable();
+        $table->decimal('estimated_amount', 12, 2)->nullable();
         $table->text('notes')->nullable();
         $table->timestamps();
     });
@@ -380,4 +381,40 @@ it('marks old operations: unknown "after" values, and old undos that never resto
     $this->get(route('bulk-revert.show', $visits))->assertOk()
         ->assertSee('لم يُعَد (التراجع القديم لم يشمل الجولات)')->assertSee('عملية قديمة');
     $this->getJson(route('bulk-revert.preview', $region))->assertOk()->assertJson(['legacy' => true, 'restore' => 1]);
+});
+
+it('sets the final amount by adjusting each person\'s estimated amount to their latest visit, and undoes it', function () {
+    $a = Member::create(['full_name' => 'أ', 'estimated_amount' => 5000]);
+    FieldVisit::create(['member_id' => $a->id, 'estimated_amount' => 9000]);   // older visit: ignored
+    $this->travel(1)->minutes();
+    FieldVisit::create(['member_id' => $a->id, 'estimated_amount' => -1500]);  // latest visit
+    $b = Member::create(['full_name' => 'ب', 'estimated_amount' => 1000]);     // no visit
+    $c = Member::create(['full_name' => 'ج', 'estimated_amount' => 2000]);
+    FieldVisit::create(['member_id' => $c->id, 'estimated_amount' => 8000]);   // visit alone is above the target
+
+    bulkEdit([$a->id, $b->id, $c->id], ['final_amount' => '6000'])
+        ->assertSessionHas('success', fn ($msg) => str_contains($msg, '1 منهم'));
+
+    expect((float) $a->fresh()->estimated_amount)->toBe(7500.0)
+        ->and($a->fresh()->final_amount)->toBe(6000.0)
+        ->and((float) $b->fresh()->estimated_amount)->toBe(6000.0)
+        ->and((float) $c->fresh()->estimated_amount)->toBe(0.0)
+        ->and(FieldVisit::where('member_id', $a->id)->pluck('estimated_amount')->map(fn ($v) => (float) $v)->sort()->values()->all())->toBe([-1500.0, 9000.0]);
+
+    $session = BulkRevertSession::sole();
+    expect($session->description)->toBe('تعديل جماعي على 3 مستفيد: المبلغ النهائي ← 6,000 ل.س');
+
+    undo($session)->assertOk()->assertJson(['restored' => 3]);
+    expect((float) $a->fresh()->estimated_amount)->toBe(5000.0)
+        ->and((float) $b->fresh()->estimated_amount)->toBe(1000.0)
+        ->and((float) $c->fresh()->estimated_amount)->toBe(2000.0);
+});
+
+it('refuses the estimated amount and the final amount together, or an empty final amount', function () {
+    $m = Member::create(['full_name' => 'أ', 'estimated_amount' => 1000]);
+
+    bulkEdit([$m->id], ['estimated_amount' => '2000', 'final_amount' => '3000'])->assertSessionHas('error');
+    bulkEdit([$m->id], ['final_amount' => ''])->assertSessionHas('error');
+
+    expect((float) $m->fresh()->estimated_amount)->toBe(1000.0)->and(BulkRevertSession::count())->toBe(0);
 });

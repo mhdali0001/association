@@ -75,12 +75,18 @@ class PendingChange extends Model
                 'payments_count', 'delegate', 'final_status_id', 'sham_cash_account',
             ]);
             $selectFields = array_unique(array_merge($selectFields, $memberTableFields));
+            // «المبلغ النهائي» قبل الطلب = المبلغ المقدر + مبلغ آخر جولة
+            if (in_array('final_amount', $changedFields, true)) {
+                $selectFields[] = 'estimated_amount';
+                $withLatestVisit = true;
+            }
         } elseif (in_array($action, ['bulk_score_addition', 'bulk_score_deduction', 'bulk_score_equalize'])) {
             $withScores = true;
         }
 
-        $query = Member::whereIn('id', $memberIds)->select($selectFields);
+        $query = Member::whereIn('id', $memberIds)->select(array_values(array_unique($selectFields)));
         if ($withScores) $query->with('scores');
+        if ($withLatestVisit ?? false) $query->with('latestFieldVisit');
 
         $now  = now()->toDateTimeString();
         $rows = [];
@@ -272,7 +278,7 @@ class PendingChange extends Model
         } elseif ($this->action === 'bulk_delete') {
             $this->applyBulkDelete();
         } elseif ($this->action === 'bulk_update') {
-            $this->applyBulk('bulk_update', fn () => $this->applyBulkUpdate(), array_keys($this->payload['fields'] ?? []));
+            $this->applyBulk('bulk_update', fn () => $this->applyBulkUpdate(), \App\Services\BulkMemberUpdater::changedFields(array_keys($this->payload['fields'] ?? [])));
         } else {
             match($this->model_type) {
                 'member'              => $this->applyMember(),
@@ -1137,6 +1143,7 @@ class PendingChange extends Model
             'payment.recipient_name'        => 'اسم المستلم',
             'payment.data_entry_name'       => 'اسم مدخل بيانات الدفع',
             'estimated_amount'              => 'المبلغ المقدر',
+            'final_amount'                  => 'المبلغ النهائي',
             'field_visit_status_id'         => 'حالة الجولة الميدانية',
             'fv_visitor'                    => 'زائر الجولة',
             'payment_data_entry_name'       => 'اسم مدخل الدفع',

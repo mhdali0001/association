@@ -1541,6 +1541,17 @@
                            class="be-input w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-100 text-gray-400 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400 transition">
                 </div>
 
+                {{-- Final amount: يُعدَّل المبلغ المقدر = المبلغ النهائي − مبلغ آخر جولة --}}
+                <div class="be-field" data-field="final_amount">
+                    <div class="flex items-center gap-2 mb-1.5">
+                        <input type="checkbox" name="apply_fields[]" value="final_amount" class="be-toggle rounded border-gray-300 text-blue-600 focus:ring-blue-400 cursor-pointer" onchange="toggleBulkField(this)">
+                        <label class="text-sm font-semibold text-gray-600 cursor-pointer select-none">المبلغ النهائي (ل.س)</label>
+                    </div>
+                    <input type="number" name="fields[final_amount]" min="0" step="any" disabled placeholder="المبلغ النهائي المطلوب..."
+                           class="be-input w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-100 text-gray-400 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-400 transition">
+                    <p class="text-[11px] text-gray-400 mt-1">يُعدَّل المبلغ المقدر ليصبح النهائي هذا الرقم: المقدر = النهائي − مبلغ آخر جولة.</p>
+                </div>
+
                 {{-- Payments Count --}}
                 <div class="be-field" data-field="payments_count">
                     <div class="flex items-center gap-2 mb-1.5">
@@ -2019,6 +2030,9 @@ function bulkEditSummary() {
         if (value === '' && cb.value === 'field_visit_status_id') {
             line += ' — ولا تُنشأ جولة لمن ليس له جولة';
         }
+        if (cb.value === 'final_amount') {
+            line += ' (يُعدَّل المبلغ المقدر لكل مستفيد = هذا المبلغ − مبلغ جولته الأخيرة)';
+        }
         lines.push(line);
     });
     return lines.join('\n');
@@ -2026,6 +2040,15 @@ function bulkEditSummary() {
 
 // تأكيد يذكر ما سيتغيّر، وكتابة العدد في التعديلات الكبيرة
 function confirmBulkEdit(count) {
+    var on = function (field) { return !!document.querySelector('#bulk-edit-form .be-toggle[value="' + field + '"]:checked'); };
+    if (on('final_amount') && on('estimated_amount')) {
+        alert('اختر «المبلغ المقدر» أو «المبلغ النهائي» — لا الاثنين معاً.');
+        return false;
+    }
+    if (on('final_amount') && document.querySelector('#bulk-edit-form [name="fields[final_amount]"]').value.trim() === '') {
+        alert('أدخل المبلغ النهائي المطلوب.');
+        return false;
+    }
     if (!confirm('سيتم تعديل ' + count.toLocaleString('ar') + ' عضو:\n' + bulkEditSummary() + '\n\nهل أنت متأكد؟')) {
         return false;
     }

@@ -1994,7 +1994,7 @@ class MemberController extends Controller
             return redirect()->route('members.index')->with('success', 'لم يتم تحديد أي حقل للتعديل.');
         }
 
-        $allowed = ['network', 'marital_status', 'current_address', 'region_id', 'sector_id', 'housing_status_id', 'verification_status_id', 'estimated_amount', 'payments_count', 'field_visit_status_id', 'fv_visitor', 'payment_data_entry_name', 'delegate'];
+        $allowed = ['network', 'marital_status', 'current_address', 'region_id', 'sector_id', 'housing_status_id', 'verification_status_id', 'estimated_amount', 'final_amount', 'payments_count', 'field_visit_status_id', 'fv_visitor', 'payment_data_entry_name', 'delegate'];
         if ($this->isAdmin()) { $allowed[] = 'final_status_id'; $allowed[] = 'sham_cash_account'; }
         $data    = [];
 
@@ -2013,6 +2013,11 @@ class MemberController extends Controller
                 $data[$field] = $value ?: null;
             } elseif ($field === 'estimated_amount') {
                 $data[$field] = $value !== '' && $value !== null ? (float) $value : null;
+            } elseif ($field === 'final_amount') {
+                if (! is_numeric($value) || (float) $value < 0) {
+                    return redirect()->route('members.index')->with('error', 'أدخل المبلغ النهائي المطلوب (رقم 0 أو أكثر).');
+                }
+                $data[$field] = (float) $value;
             } else {
                 $data[$field] = $value ?: null;
             }
@@ -2021,12 +2026,24 @@ class MemberController extends Controller
         if (empty($data)) {
             return redirect()->route('members.index')->with('success', 'لم يتم تحديد أي حقل للتعديل.');
         }
+        // كلاهما يحدد المبلغ المقدر
+        if (array_key_exists('final_amount', $data) && array_key_exists('estimated_amount', $data)) {
+            return redirect()->route('members.index')->with('error', 'اختر «المبلغ المقدر» أو «المبلغ النهائي» — لا الاثنين معاً.');
+        }
 
         if ($this->isAdmin()) {
             $summary = "تعديل جماعي على " . count($ids) . " مستفيد: " . BulkRevertService::describe($data);
-            BulkRevertService::run($ids, 'bulk_update', $summary, fn () => BulkMemberUpdater::apply($ids, $data), array_keys($data));
+            $result  = ['clamped' => 0];
+            BulkRevertService::run($ids, 'bulk_update', $summary, function () use ($ids, $data, &$result) {
+                $result = BulkMemberUpdater::apply($ids, $data);
+            }, BulkMemberUpdater::changedFields(array_keys($data)));
             ActivityLogger::log('updated', $summary);
-            return redirect()->route('members.index')->with('success', "تم تعديل " . count($ids) . " عضو بنجاح.");
+
+            $message = "تم تعديل " . count($ids) . " عضو بنجاح.";
+            if ($result['clamped']) {
+                $message .= " ملاحظة: {$result['clamped']} منهم مبلغ جولتهم الأخيرة أكبر من المبلغ النهائي المطلوب، فوُضع مبلغهم المقدر 0 وبقي مبلغهم النهائي أعلى من المطلوب.";
+            }
+            return redirect()->route('members.index')->with('success', $message);
         }
 
         PendingChange::createWithSnapshots([
