@@ -23,6 +23,7 @@ beforeEach(function () {
         $table->string('full_name');
         $table->unsignedBigInteger('final_status_id')->nullable();
         $table->boolean('special_cases')->nullable();
+        $table->decimal('estimated_amount', 12, 2)->nullable();
         $table->timestamps();
     });
     Schema::create('field_visits', function (Blueprint $table) {
@@ -30,6 +31,7 @@ beforeEach(function () {
         $table->foreignId('member_id');
         $table->boolean('has_video')->nullable();
         $table->boolean('has_special_case')->nullable();
+        $table->decimal('estimated_amount', 12, 2)->nullable();
         $table->timestamps();
     });
 
@@ -58,4 +60,18 @@ it('still filters when a yes/no select is chosen', function () {
     expect(exportCount('final_status_id[]=1&fv_has_video=1'))->toBe(1)
         ->and(exportCount('final_status_id[]=1&fv_has_video=0'))->toBe(0)
         ->and(exportCount('final_status_id[]=1&fv_has_special_case=0'))->toBe(1);
+});
+
+it('filters by the final amount: the estimated amount plus the latest field visit amount', function () {
+    $a = Member::create(['full_name' => 'أ', 'estimated_amount' => 5000]);
+    FieldVisit::forceCreate(['member_id' => $a->id, 'estimated_amount' => 9000, 'created_at' => now()->subDay(), 'updated_at' => now()->subDay()]);
+    FieldVisit::forceCreate(['member_id' => $a->id, 'estimated_amount' => -1500, 'created_at' => now(), 'updated_at' => now()]); // latest: 5000 - 1500
+    Member::create(['full_name' => 'ب', 'estimated_amount' => 2000]);
+    // the three members from beforeEach have no amounts: final amount 0
+
+    expect(exportCount('final_from=3000'))->toBe(1)
+        ->and(exportCount('final_from=3500&final_to=3500'))->toBe(1)
+        ->and(exportCount('final_from=2000&final_to=3000'))->toBe(1)
+        ->and(exportCount('final_to=1000'))->toBe(3)
+        ->and(exportCount('final_from=&final_to=&' . EMPTY_FORM))->toBe(5);
 });

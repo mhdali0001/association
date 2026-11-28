@@ -6,6 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 
 class Member extends Model
 {
+    /** المبلغ النهائي في SQL: المبلغ المقدر + مبلغ آخر جولة ميدانية (كما في getFinalAmountAttribute) */
+    public const FINAL_AMOUNT_SQL = '(COALESCE(members.estimated_amount, 0) + COALESCE((SELECT fv.estimated_amount FROM field_visits fv WHERE fv.member_id = members.id ORDER BY fv.created_at DESC, fv.id DESC LIMIT 1), 0))';
+
     protected $fillable = [
         'full_name', 'age', 'gender', 'mother_name', 'national_id',
         'verification_status_id', 'final_status_id', 'dossier_number', 'current_address', 'region_id', 'sector_id',

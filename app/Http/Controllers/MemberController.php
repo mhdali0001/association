@@ -67,7 +67,7 @@ class MemberController extends Controller
         $totalAmount = (clone $filteredQuery)->sum('estimated_amount') ?? 0;
 
         $totalFinalAmount = (clone $filteredQuery)
-            ->select(DB::raw('SUM(COALESCE(estimated_amount, 0) + COALESCE((SELECT estimated_amount FROM field_visits fv WHERE fv.member_id = members.id ORDER BY fv.created_at DESC LIMIT 1), 0)) as total'))
+            ->select(DB::raw('SUM(' . Member::FINAL_AMOUNT_SQL . ') as total'))
             ->value('total') ?? 0;
 
         $query   = $filteredQuery->with(['verificationStatus', 'representative', 'paymentInfo', 'fieldVisits.status', 'region', 'sector', 'housingStatus', 'latestFieldVisit']);
@@ -102,6 +102,8 @@ class MemberController extends Controller
         $fvCount              = trim($request->get('fv_count', ''));
         $estimatedFrom        = trim($request->get('estimated_from', ''));
         $estimatedTo          = trim($request->get('estimated_to', ''));
+        $finalFrom            = trim((string) $request->get('final_from', ''));
+        $finalTo              = trim((string) $request->get('final_to', ''));
         $paymentsCountFrom    = trim($request->get('payments_count_from', ''));
         $paymentsCountTo      = trim($request->get('payments_count_to', ''));
         $regionList           = \App\Models\Region::active()->orderBy('name')->get();
@@ -156,7 +158,7 @@ class MemberController extends Controller
         return view('members.index', compact(
             'members', 'search', 'dossierSearch', 'dossierFrom', 'dossierTo', 'totalAmount', 'totalFinalAmount',
             'verificationIds', 'finalStatusIds', 'maritalStatuses', 'genders', 'delegates', 'secondPersons', 'specialCases', 'specialDescriptions', 'addresses', 'associationIds', 'networks', 'fieldVisitStatusIds', 'regionIds', 'sectorIds', 'representativeIds', 'housingStatusIds',
-            'estimatedFrom', 'estimatedTo', 'paymentsCountFrom', 'paymentsCountTo',
+            'estimatedFrom', 'estimatedTo', 'finalFrom', 'finalTo', 'paymentsCountFrom', 'paymentsCountTo',
             'fvHouseTypeIds', 'fvHouseConditionIds', 'fvVisitors', 'fvVisitorList', 'fvCreatedByIds', 'fvCreatedByList', 'fvDateFrom', 'fvDateTo', 'fvAmountFrom', 'fvAmountTo', 'fvNotes', 'fvHasVideo', 'fvHasSpecialCase', 'fvCount',
             'verificationStatuses', 'finalStatusList', 'maritalStatusList', 'delegateList', 'secondPersonList', 'specialDescriptionList', 'addressList', 'associationList',
             'duplicateIbans', 'fieldVisitStatuses', 'regionList', 'sectorList', 'representativeList', 'houseTypes', 'houseConditions', 'housingStatusList',
@@ -294,7 +296,7 @@ class MemberController extends Controller
         $totalAmount      = (clone $base)->sum('estimated_amount');
         $withFinalAmount  = (clone $base)->whereHas('fieldVisits', fn($q) => $q->whereNotNull('estimated_amount'))->count();
         $totalFinalAmount = (clone $base)
-            ->select(DB::raw('SUM(COALESCE(estimated_amount, 0) + COALESCE((SELECT estimated_amount FROM field_visits fv WHERE fv.member_id = members.id ORDER BY fv.created_at DESC LIMIT 1), 0)) as total'))
+            ->select(DB::raw('SUM(' . Member::FINAL_AMOUNT_SQL . ') as total'))
             ->value('total') ?? 0;
 
         $search              = trim($request->get('search', ''));

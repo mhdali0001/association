@@ -169,22 +169,22 @@
         {{-- Amount ranges --}}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
 
-            {{-- Estimated amount range --}}
+            {{-- Final amount range: المبلغ المقدر + مبلغ آخر جولة ميدانية --}}
             <div class="flex items-end gap-3">
                 <div class="flex-1">
-                    <label class="block text-sm font-semibold text-gray-600 mb-1.5">المبلغ المقدر من</label>
-                    <input type="number" name="estimated_from" value="{{ $estimatedFrom }}" min="0" step="any"
+                    <label class="block text-sm font-semibold text-gray-600 mb-1.5">المبلغ النهائي من</label>
+                    <input type="number" name="final_from" value="{{ $finalFrom }}" min="0" step="any"
                            placeholder="0"
                            class="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:bg-white transition placeholder-gray-300 font-mono">
                 </div>
                 <span class="text-gray-400 pb-2.5">—</span>
                 <div class="flex-1">
                     <label class="block text-sm font-semibold text-gray-600 mb-1.5">إلى</label>
-                    <input type="number" name="estimated_to" value="{{ $estimatedTo }}" min="0" step="any"
+                    <input type="number" name="final_to" value="{{ $finalTo }}" min="0" step="any"
                            placeholder="∞"
                            class="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:bg-white transition placeholder-gray-300 font-mono">
                 </div>
-                <span class="text-xs text-gray-400 pb-2.5 shrink-0">ل.س مقدر</span>
+                <span class="text-xs text-gray-400 pb-2.5 shrink-0">ل.س نهائي</span>
             </div>
 
             {{-- Payments count range --}}

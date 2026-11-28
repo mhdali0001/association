@@ -47,6 +47,8 @@ trait FiltersMembersQuery
         $housingStatusIds    = array_filter((array) $request->get('housing_status_id', []));
         $estimatedFrom       = trim($request->get('estimated_from', ''));
         $estimatedTo         = trim($request->get('estimated_to', ''));
+        $finalFrom           = trim((string) $request->get('final_from', ''));
+        $finalTo             = trim((string) $request->get('final_to', ''));
         $paymentsCountFrom   = trim($request->get('payments_count_from', ''));
         $paymentsCountTo     = trim($request->get('payments_count_to', ''));
         // Field visit filters
@@ -154,6 +156,9 @@ trait FiltersMembersQuery
         $this->applyNoneFilter($query, 'housing_status_id', $housingStatusIds);
         if ($estimatedFrom !== '') $query->where('estimated_amount', '>=', (float) str_replace(',', '', $estimatedFrom));
         if ($estimatedTo   !== '') $query->where('estimated_amount', '<=', (float) str_replace(',', '', $estimatedTo));
+        // المبلغ النهائي = المبلغ المقدر + مبلغ آخر جولة ميدانية
+        if ($finalFrom !== '') $query->whereRaw(Member::FINAL_AMOUNT_SQL . ' >= (? + 0)', [(float) str_replace(',', '', $finalFrom)]);
+        if ($finalTo   !== '') $query->whereRaw(Member::FINAL_AMOUNT_SQL . ' <= (? + 0)', [(float) str_replace(',', '', $finalTo)]);
         // عدد دفعات غير مسجّل = لم يُدفع له بعد، فيظهر في فلتر «0 دفعات»
         if ($paymentsCountFrom !== '') $query->whereRaw('COALESCE(members.payments_count, 0) >= ?', [(int) $paymentsCountFrom]);
         if ($paymentsCountTo   !== '') $query->whereRaw('COALESCE(members.payments_count, 0) <= ?', [(int) $paymentsCountTo]);
@@ -200,6 +205,8 @@ trait FiltersMembersQuery
             'housingStatusIds'    => array_filter((array) $request->get('housing_status_id', [])),
             'estimatedFrom'       => trim($request->get('estimated_from', '')),
             'estimatedTo'         => trim($request->get('estimated_to', '')),
+            'finalFrom'           => trim((string) $request->get('final_from', '')),
+            'finalTo'             => trim((string) $request->get('final_to', '')),
             'paymentsCountFrom'   => trim($request->get('payments_count_from', '')),
             'paymentsCountTo'     => trim($request->get('payments_count_to', '')),
             'fieldVisitStatusIds' => array_filter((array) $request->get('field_visit_status_id', [])),
