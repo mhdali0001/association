@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Concerns;
 
 use App\Models\Member;
+use App\Support\ArabicSearch;
 use Illuminate\Http\Request;
 
 trait FiltersMembersQuery
@@ -69,7 +70,9 @@ trait FiltersMembersQuery
         $query = Member::query();
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
+            // الأسماء بإملاء موحّد: «احمد» يجد «أحمد»، و«فاطمه» يجد «فاطمة»، و«عبدالرزاق» يجد «عبد الرزاق»
+            $term = ArabicSearch::term($search);
+            $query->where(function ($q) use ($search, $term) {
                 $q->where('full_name', 'like', "%{$search}%")
                   ->orWhere('national_id', 'like', "%{$search}%")
                   ->orWhere('phone', 'like', "%{$search}%")
@@ -77,6 +80,11 @@ trait FiltersMembersQuery
                   ->orWhere('second_person', 'like', "%{$search}%")
                   ->orWhereHas('paymentInfo', fn($qi) => $qi->where('iban', 'like', "%{$search}%")
                                                               ->orWhere('recipient_name', 'like', "%{$search}%"));
+                if ($term !== '') {
+                    $q->orWhereRaw(ArabicSearch::column('members.full_name') . ' LIKE ?', ["%{$term}%"])
+                      ->orWhereRaw(ArabicSearch::column('members.second_person') . ' LIKE ?', ["%{$term}%"])
+                      ->orWhereHas('paymentInfo', fn ($qi) => $qi->whereRaw(ArabicSearch::column('recipient_name') . ' LIKE ?', ["%{$term}%"]));
+                }
             });
         }
         if ($dossierSearch !== '') $query->where('dossier_number', 'like', "%{$dossierSearch}%");

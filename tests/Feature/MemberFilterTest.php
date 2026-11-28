@@ -22,8 +22,16 @@ beforeEach(function () {
         $table->id();
         $table->string('full_name');
         $table->unsignedBigInteger('final_status_id')->nullable();
+        foreach (['national_id', 'phone', 'dossier_number', 'second_person'] as $column) $table->string($column)->nullable();
         $table->boolean('special_cases')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
+        $table->timestamps();
+    });
+    Schema::create('payment_info', function (Blueprint $table) {
+        $table->id();
+        $table->foreignId('member_id');
+        $table->string('iban')->nullable();
+        $table->string('recipient_name')->nullable();
         $table->timestamps();
     });
     Schema::create('field_visits', function (Blueprint $table) {
@@ -74,4 +82,19 @@ it('filters by the final amount: the estimated amount plus the latest field visi
         ->and(exportCount('final_from=2000&final_to=3000'))->toBe(1)
         ->and(exportCount('final_to=1000'))->toBe(3)
         ->and(exportCount('final_from=&final_to=&' . EMPTY_FORM))->toBe(5);
+});
+
+it('finds names whatever the spelling: hamza, taa marbuta, alef maqsura, diacritics and spaces', function () {
+    Member::create(['full_name' => 'أحمد عبد الرزاق']);
+    Member::create(['full_name' => 'فاطمة مصطفى', 'second_person' => 'إيمان']);
+    $search = fn (string $term) => exportCount('search=' . urlencode($term));
+
+    expect($search('احمد'))->toBe(1)
+        ->and($search('إحمد'))->toBe(1)
+        ->and($search('أَحْمَد'))->toBe(1)
+        ->and($search('عبدالرزاق'))->toBe(1)
+        ->and($search('فاطمه'))->toBe(1)
+        ->and($search('مصطفي'))->toBe(1)
+        ->and($search('ايمان'))->toBe(1)       // second person
+        ->and($search('سعيد'))->toBe(0);
 });

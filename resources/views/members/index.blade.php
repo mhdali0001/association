@@ -999,10 +999,15 @@
                     <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/>
                 </svg>
                 تطبيق الفلاتر
+                <span id="filter-live-count" class="font-normal opacity-90" aria-live="polite"></span>
             </button>
 
             @php
-                $hasFilters = $search || $dossierFrom !== '' || $dossierTo !== '' || !empty($verificationIds) || !empty($finalStatusIds) || !empty($maritalStatuses) || !empty($genders) || !empty($delegates) || !empty($secondPersons) || $specialCases !== '' || !empty($specialDescriptions) || !empty($addresses) || !empty($associationIds) || !empty($networks) || !empty($housingStatusIds) || !empty($representativeIds) || !empty($paymentDataEntries) || $hasFvFilters;
+                $shamCashSel = array_values(array_filter((array) request('sham_cash', [])));
+                $hasFilters = $search || $dossierFrom !== '' || $dossierTo !== '' || !empty($verificationIds) || !empty($finalStatusIds) || !empty($maritalStatuses) || !empty($genders) || !empty($delegates) || !empty($secondPersons) || $specialCases !== '' || !empty($specialDescriptions) || !empty($addresses) || !empty($associationIds) || !empty($networks) || !empty($housingStatusIds) || !empty($representativeIds) || !empty($paymentDataEntries) || $hasFvFilters
+                    || $dossierSearch !== '' || !empty($regionIds) || !empty($sectorIds) || !empty($shamCashSel)
+                    || $finalFrom !== '' || $finalTo !== '' || $estimatedFrom !== '' || $estimatedTo !== ''
+                    || $paymentsCountFrom !== '' || $paymentsCountTo !== '';
             @endphp
 
             @if($hasFilters)
@@ -1025,9 +1030,12 @@
             {{-- Active filter badges --}}
             @if($hasFilters)
             @php
-                function badgeRemoveUrl(string $param, $value = null): string {
+                if (! function_exists('badgeRemoveUrl')) {
+                function badgeRemoveUrl(string|array $param, $value = null): string {
                     $q = request()->query();
-                    if ($value === null) {
+                    if (is_array($param)) {
+                        foreach ($param as $p) unset($q[$p]);
+                    } elseif ($value === null) {
                         unset($q[$param]);
                     } elseif (is_array($q[$param] ?? null)) {
                         $q[$param] = array_values(array_filter($q[$param], fn($v) => $v != $value));
@@ -1037,6 +1045,9 @@
                     $qs = http_build_query($q);
                     return request()->url() . ($qs ? '?' . $qs : '');
                 }
+                }
+                $chipX = '<svg class="w-3 h-3 opacity-60" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>';
+                $range = fn ($from, $to) => ($from !== '' ? number_format((float) $from) : '…') . ' — ' . ($to !== '' ? number_format((float) $to) : '…');
             @endphp
             <div class="flex items-center gap-1.5 flex-wrap mr-auto">
                 @if($search)
@@ -1046,11 +1057,59 @@
                     </a>
                 @endif
                 @if($dossierFrom !== '' || $dossierTo !== '')
-                    <a href="{{ badgeRemoveUrl('dossier_from') . '&' . http_build_query(['dossier_to' => '']) }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 rounded-full px-3 py-1 font-medium font-mono hover:bg-gray-100 transition-colors">
+                    <a href="{{ badgeRemoveUrl(['dossier_from', 'dossier_to']) }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 rounded-full px-3 py-1 font-medium font-mono hover:bg-gray-100 transition-colors">
                         اضبارة: {{ $dossierFrom ?: '…' }} — {{ $dossierTo ?: '…' }}
                         <svg class="w-3 h-3 opacity-60" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
                     </a>
                 @endif
+                @if($dossierSearch !== '')
+                    <a href="{{ badgeRemoveUrl('dossier_search') }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 font-mono rounded-full px-3 py-1 font-medium transition-colors">
+                        رقم الإضبارة: {{ $dossierSearch }}
+                        {!! $chipX !!}
+                    </a>
+                @endif
+                @foreach($regionIds as $rid)
+                    <a href="{{ badgeRemoveUrl('region_id', $rid) }}" class="inline-flex items-center gap-1 text-sm bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        المنطقة: {{ $rid === 'none' ? 'بدون' : ($regionList->firstWhere('id', $rid)?->name ?? $rid) }}
+                        {!! $chipX !!}
+                    </a>
+                @endforeach
+                @foreach($sectorIds as $sid)
+                    <a href="{{ badgeRemoveUrl('sector_id', $sid) }}" class="inline-flex items-center gap-1 text-sm bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        القطاع: {{ $sid === 'none' ? 'بدون' : ($sectorList->firstWhere('id', $sid)?->name ?? $sid) }}
+                        {!! $chipX !!}
+                    </a>
+                @endforeach
+                @if($finalFrom !== '' || $finalTo !== '')
+                    <a href="{{ badgeRemoveUrl(['final_from', 'final_to']) }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        المبلغ النهائي: {{ $range($finalFrom, $finalTo) }}
+                        {!! $chipX !!}
+                    </a>
+                @endif
+                @if($estimatedFrom !== '' || $estimatedTo !== '')
+                    <a href="{{ badgeRemoveUrl(['estimated_from', 'estimated_to']) }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        المبلغ المقدر: {{ $range($estimatedFrom, $estimatedTo) }}
+                        {!! $chipX !!}
+                    </a>
+                @endif
+                @if($paymentsCountFrom !== '' || $paymentsCountTo !== '')
+                    <a href="{{ badgeRemoveUrl(['payments_count_from', 'payments_count_to']) }}" class="inline-flex items-center gap-1 text-sm bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        عدد الدفعات: {{ $range($paymentsCountFrom, $paymentsCountTo) }}
+                        {!! $chipX !!}
+                    </a>
+                @endif
+                @foreach($shamCashSel as $sc)
+                    <a href="{{ badgeRemoveUrl('sham_cash', $sc) }}" class="inline-flex items-center gap-1 text-sm bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        شام كاش: {{ ['done' => 'تم', 'manual' => 'يدوي', 'none' => 'بدون'][$sc] ?? $sc }}
+                        {!! $chipX !!}
+                    </a>
+                @endforeach
+                @foreach($fvCreatedByIds as $uid)
+                    <a href="{{ badgeRemoveUrl('fv_created_by', $uid) }}" class="inline-flex items-center gap-1 text-sm bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 rounded-full px-3 py-1 font-medium transition-colors">
+                        أدخل الجولة: {{ $fvCreatedByList->firstWhere('id', $uid)?->name ?? $uid }}
+                        {!! $chipX !!}
+                    </a>
+                @endforeach
                 @foreach($verificationIds as $vid)
                     <a href="{{ badgeRemoveUrl('verification_status_id', $vid) }}" class="inline-flex items-center gap-1 text-sm bg-blue-50 text-blue-700 border border-blue-200 rounded-full px-3 py-1 font-medium hover:bg-blue-100 transition-colors">
                         {{ $verificationStatuses->firstWhere('id', $vid)?->name }}
@@ -2077,6 +2136,45 @@ function toggleDuplicates() {
         btn.classList.add('bg-red-50', 'text-red-600', 'border-red-200', 'hover:bg-red-100');
     }
 }
+
+// عدد النتائج أثناء اختيار الفلاتر، قبل الضغط على «تطبيق الفلاتر» — نفس استعلام الصفحة
+(function () {
+    var form  = document.getElementById('filter-form');
+    var label = document.getElementById('filter-live-count');
+    if (!form || !label) return;
+    var timer = null, last = null, seq = 0;
+
+    function query() {
+        var params = new URLSearchParams();
+        new FormData(form).forEach(function (value, key) {
+            if (typeof value === 'string' && value.trim() !== '') params.append(key, value);
+        });
+        return params.toString();
+    }
+    function update() {
+        var qs = query();
+        if (qs === last) return;
+        last = qs;
+        var mine = ++seq;
+        label.textContent = '(…)';
+        fetch('{{ route('members.custom-export.count') }}' + (qs ? '?' + qs : ''), {
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        })
+            .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+            .then(function (data) {
+                if (mine !== seq) return; // نتيجة طلب أقدم
+                label.textContent = '(' + Number(data.count).toLocaleString('ar') + ' مستفيد)';
+            })
+            .catch(function () { if (mine === seq) label.textContent = ''; });
+    }
+    function schedule() { clearTimeout(timer); timer = setTimeout(update, 450); }
+
+    last = query(); // الفلاتر المطبّقة حالياً: عددها ظاهر في الصفحة
+    form.addEventListener('change', schedule);
+    form.addEventListener('input', function (e) {
+        if (e.target.name) schedule(); // حقول البحث داخل القوائم بلا اسم ولا تغيّر الفلتر
+    });
+})();
 </script>
 @endpush
 
