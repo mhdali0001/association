@@ -28,23 +28,32 @@ class BulkMemberUpdater
     }
 
     /**
-     * @return array{clamped: int} عدد من لم يصل مبلغه النهائي إلى المطلوب لأن مبلغ جولته الأخيرة أكبر منه
+     * @return array{clamped: int, deleted_visits: int}
+     *         clamped: من لم يصل مبلغه النهائي إلى المطلوب لأن مبلغ جولته الأخيرة أكبر منه
+     *         deleted_visits: جولات حُذفت لأنه لم يبقَ فيها شيء بعد إفراغ حالتها
      */
     public static function apply(array $ids, array $data): array
     {
-        $result = ['clamped' => 0];
+        $result = ['clamped' => 0, 'deleted_visits' => 0];
 
         $visit = [];
         if (array_key_exists('field_visit_status_id', $data)) $visit['field_visit_status_id'] = $data['field_visit_status_id'];
         if (array_key_exists('fv_visitor', $data))            $visit['visitor']               = $data['fv_visitor'];
 
         if ($visit) {
-            $latest = self::latestVisits($ids);
+            $all = self::visitsByMember($ids);
             foreach ($ids as $memberId) {
-                if ($existing = $latest->get($memberId)) {
-                    $existing->update($visit);
+                if ($existing = self::targetVisit($all->get($memberId, collect()), $data)) {
+                    $existing->fill($visit);
+                    // جولة كانت حالة فقط (مثل «لازم زيارة») وأُفرغت حالتها: لا تبقى جولة فارغة — تُحذف
+                    if (self::isEmptyVisit($existing)) {
+                        $existing->delete();
+                        $result['deleted_visits']++;
+                    } else {
+                        $existing->save();
+                    }
                 } elseif (! empty($visit['field_visit_status_id'])) {
-                    // مستفيد بلا جولة: تُنشأ جولة بالحالة المختارة — أما «بدون حالة» فلا تنشئ جولة فارغة
+                    // لا جولة يُعدَّل فيها (أو ليبل فوق زيارة حقيقية): تُنشأ جولة بالحالة المختارة — أما «بدون» فلا تنشئ شيئاً
                     FieldVisit::create(['member_id' => $memberId] + $visit);
                 }
             }
@@ -62,7 +71,7 @@ class BulkMemberUpdater
         // المبلغ النهائي = المبلغ المقدر + مبلغ آخر جولة: يُعدَّل المقدر لكل مستفيد حسب جولته، والجولة لا تُمس
         if (array_key_exists('final_amount', $data)) {
             $target  = (float) $data['final_amount'];
-            $visits  = self::latestVisits($ids);
+            $visits  = self::latestVisits($ids, realOnly: true); // الليبلات لا مبلغ لها ولا تُحسب
             $byValue = [];
             foreach (Member::whereIn('id', $ids)->pluck('id') as $memberId) {
                 $estimated = round($target - (float) ($visits->get($memberId)?->estimated_amount ?? 0), 2);
@@ -80,10 +89,43 @@ class BulkMemberUpdater
         return $result;
     }
 
+    /** جولة بلا أي معلومة: لا حالة ولا تاريخ ولا زائر ولا مبلغ ولا ملاحظات ولا بيانات البيت */
+    public static function isEmptyVisit(FieldVisit $visit): bool
+    {
+        return blank($visit->field_visit_status_id) && $visit->hasNoDetails();
+    }
+
+    /**
+     * الجولة التي يعدّلها التعديل الجماعي لهذا المستفيد، أو null (تُنشأ جولة جديدة، أو لا شيء).
+     * الليبل (مثل «لازم زيارة») لا يُكتب فوق نتيجة زيارة حقيقية: يُحدَّث ليبل أو جولة بلا تفاصيل، وإلا يُنشأ ليبل جديد.
+     *
+     * @param Collection $visits جولات المستفيد مرتبة من الأقدم
+     */
+    public static function targetVisit(Collection $visits, array $data): ?FieldVisit
+    {
+        $latest = $visits->last();
+        if (! array_key_exists('field_visit_status_id', $data)) {
+            // الزائر وحده: على آخر جولة حقيقية
+            return $visits->reject(fn (FieldVisit $v) => $v->isLabel())->last();
+        }
+        if (\App\Models\FieldVisitStatus::isLabel($data['field_visit_status_id'])) {
+            return $latest && ($latest->isLabel() || $latest->hasNoDetails()) ? $latest : null;
+        }
+
+        return $latest;
+    }
+
+    /** جولات كل مستفيد مرتبة من الأقدم، مفهرسة برقم المستفيد */
+    public static function visitsByMember(array $memberIds): Collection
+    {
+        return FieldVisit::whereIn('member_id', $memberIds)->orderBy('created_at')->orderBy('id')->get()->groupBy('member_id');
+    }
+
     /** آخر جولة لكل مستفيد (الأحدث إنشاءً كما في Member::latestFieldVisit)، مفهرسة برقم المستفيد */
-    public static function latestVisits(array $memberIds): Collection
+    public static function latestVisits(array $memberIds, bool $realOnly = false): Collection
     {
         return FieldVisit::whereIn('member_id', $memberIds)
+            ->when($realOnly, fn ($q) => $q->withoutLabels())
             ->orderBy('created_at')->orderBy('id')
             ->get()
             ->keyBy('member_id'); // الأخيرة تبقى

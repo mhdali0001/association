@@ -25,6 +25,8 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class SectorController extends Controller
 {
+    use Concerns\FiltersVisitStatus;
+
     private function adminOnly(): void
     {
         abort_if(Auth::user()?->role !== 'admin', 403);
@@ -202,16 +204,14 @@ class SectorController extends Controller
             });
         }
 
-        $includeNoVisit    = in_array('none', $fieldVisitStatusIds);
-        $realStatusIds     = array_values(array_filter($fieldVisitStatusIds, fn($id) => $id !== 'none'));
         $hasOtherFvFilters = !empty($fvHouseTypeIds) || !empty($fvHouseConditionIds)
             || !empty($fvVisitors) || !empty($fvCreatedByIds)
             || $fvDateFrom !== '' || $fvDateTo !== ''
             || $fvAmountFrom !== '' || $fvAmountTo !== ''
             || $fvNotes !== '' || $fvHasVideo !== '' || $fvHasSpecialCase !== '';
 
-        $applyFvFilters = function ($q) use ($realStatusIds, $fvHouseTypeIds, $fvHouseConditionIds, $fvVisitors, $fvCreatedByIds, $fvDateFrom, $fvDateTo, $fvAmountFrom, $fvAmountTo, $fvNotes, $fvHasVideo, $fvHasSpecialCase) {
-            $this->applyNoneFilter($q, 'field_visit_status_id', $realStatusIds);
+        $applyFvFilters = function ($q, array $statusIds) use ($fvHouseTypeIds, $fvHouseConditionIds, $fvVisitors, $fvCreatedByIds, $fvDateFrom, $fvDateTo, $fvAmountFrom, $fvAmountTo, $fvNotes, $fvHasVideo, $fvHasSpecialCase) {
+            $this->applyNoneFilter($q, 'field_visit_status_id', $statusIds);
             $this->applyNoneFilter($q, 'house_type_id', $fvHouseTypeIds);
             $this->applyNoneFilter($q, 'house_condition_id', $fvHouseConditionIds);
             if (!empty($fvVisitors))     $q->whereIn('visitor', $fvVisitors);
@@ -227,13 +227,7 @@ class SectorController extends Controller
             elseif ($fvHasSpecialCase === '0') $q->where(fn($s) => $s->where('has_special_case', false)->orWhereNull('has_special_case'));
         };
 
-        if ($includeNoVisit && (!empty($realStatusIds) || $hasOtherFvFilters)) {
-            $query->where(fn($q) => $q->doesntHave('fieldVisits')->orWhereHas('fieldVisits', $applyFvFilters));
-        } elseif ($includeNoVisit) {
-            $query->doesntHave('fieldVisits');
-        } elseif (!empty($realStatusIds) || $hasOtherFvFilters) {
-            $query->whereHas('fieldVisits', $applyFvFilters);
-        }
+        $this->applyVisitStatusFilter($query, $fieldVisitStatusIds, $hasOtherFvFilters, $applyFvFilters);
         if ($fvCount !== '') {
             if ($fvCount === '0') $query->doesntHave('fieldVisits');
             else                  $query->has('fieldVisits', '>=', (int) $fvCount);

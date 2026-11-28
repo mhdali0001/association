@@ -312,7 +312,8 @@ class PendingChange extends Model
         $what = $this->action === 'bulk_update'
             ? 'تعديل جماعي على ' . count($ids) . ' مستفيد: ' . BulkRevertService::describe($this->payload['fields'] ?? [])
             : $this->summary();
-        $session = BulkRevertService::run($ids, $operation, "{$what} (طلب #{$this->id})", $apply, $fields);
+        $values  = $this->action === 'bulk_update' ? ($this->payload['fields'] ?? []) : [];
+        $session = BulkRevertService::run($ids, $operation, "{$what} (طلب #{$this->id})", $apply, $fields, $values);
         $this->payload = ($this->payload ?? []) + ['bulk_revert_session_id' => $session->id];
     }
 
@@ -1322,6 +1323,9 @@ class PendingChange extends Model
                 }
                 $visit = $member->fieldVisits()->create($data);
                 $this->updateQuietly(['model_id' => $visit->id]);
+                if (! $visit->isLabel()) {
+                    \App\Models\FieldVisit::clearLabelsFor($member->id); // زيارة حقيقية سُجّلت: يزول ليبل «لازم زيارة»
+                }
             }
         } elseif ($this->action === 'update') {
             $visit = \App\Models\FieldVisit::find($this->model_id);

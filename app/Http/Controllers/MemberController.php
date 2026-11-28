@@ -67,10 +67,10 @@ class MemberController extends Controller
         $totalAmount = (clone $filteredQuery)->sum('estimated_amount') ?? 0;
 
         $totalFinalAmount = (clone $filteredQuery)
-            ->select(DB::raw('SUM(' . Member::FINAL_AMOUNT_SQL . ') as total'))
+            ->select(DB::raw('SUM(' . Member::finalAmountSql() . ') as total'))
             ->value('total') ?? 0;
 
-        $query   = $filteredQuery->with(['verificationStatus', 'representative', 'paymentInfo', 'fieldVisits.status', 'region', 'sector', 'housingStatus', 'latestFieldVisit']);
+        $query   = $filteredQuery->with(['verificationStatus', 'representative', 'paymentInfo', 'fieldVisits.status', 'labelVisits.status', 'region', 'sector', 'housingStatus', 'latestFieldVisit']);
         $members = $query->orderByRaw('CAST(dossier_number AS UNSIGNED) ASC')->paginate(20)->withQueryString();
 
         // Collect duplicate IBANs for warning indicator
@@ -261,7 +261,7 @@ class MemberController extends Controller
 
     public function show(Member $member)
     {
-        $member->load(['scores', 'paymentInfo', 'paymentInfoAI', 'association', 'associations', 'verificationStatus', 'representative', 'images.uploader', 'fieldVisits.status', 'fieldVisits.houseType', 'fieldVisits.houseCondition', 'paymentBatchEntries.batch.appliedBy',
+        $member->load(['scores', 'paymentInfo', 'paymentInfoAI', 'association', 'associations', 'verificationStatus', 'representative', 'images.uploader', 'fieldVisits.status', 'fieldVisits.houseType', 'fieldVisits.houseCondition', 'labelVisits.status', 'paymentBatchEntries.batch.appliedBy',
             'caseNotes' => fn ($q) => $q->with('creator')->withCount('attachments'),
         ]);
         $fieldVisitStatuses = \App\Models\FieldVisitStatus::active()->orderBy('id')->get();
@@ -296,7 +296,7 @@ class MemberController extends Controller
         $totalAmount      = (clone $base)->sum('estimated_amount');
         $withFinalAmount  = (clone $base)->whereHas('fieldVisits', fn($q) => $q->whereNotNull('estimated_amount'))->count();
         $totalFinalAmount = (clone $base)
-            ->select(DB::raw('SUM(' . Member::FINAL_AMOUNT_SQL . ') as total'))
+            ->select(DB::raw('SUM(' . Member::finalAmountSql() . ') as total'))
             ->value('total') ?? 0;
 
         $search              = trim($request->get('search', ''));
@@ -2036,10 +2036,13 @@ class MemberController extends Controller
             $result  = ['clamped' => 0];
             BulkRevertService::run($ids, 'bulk_update', $summary, function () use ($ids, $data, &$result) {
                 $result = BulkMemberUpdater::apply($ids, $data);
-            }, BulkMemberUpdater::changedFields(array_keys($data)));
+            }, BulkMemberUpdater::changedFields(array_keys($data)), $data);
             ActivityLogger::log('updated', $summary);
 
             $message = "تم تعديل " . count($ids) . " عضو بنجاح.";
+            if ($result['deleted_visits'] ?? 0) {
+                $message .= " وحُذفت {$result['deleted_visits']} جولة ميدانية لم يبقَ فيها شيء بعد إفراغ حالتها.";
+            }
             if ($result['clamped']) {
                 $message .= " ملاحظة: {$result['clamped']} منهم مبلغ جولتهم الأخيرة أكبر من المبلغ النهائي المطلوب، فوُضع مبلغهم المقدر 0 وبقي مبلغهم النهائي أعلى من المطلوب.";
             }

@@ -6,8 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 
 class Member extends Model
 {
-    /** المبلغ النهائي في SQL: المبلغ المقدر + مبلغ آخر جولة ميدانية (كما في getFinalAmountAttribute) */
-    public const FINAL_AMOUNT_SQL = '(COALESCE(members.estimated_amount, 0) + COALESCE((SELECT fv.estimated_amount FROM field_visits fv WHERE fv.member_id = members.id ORDER BY fv.created_at DESC, fv.id DESC LIMIT 1), 0))';
+    /** المبلغ النهائي في SQL: المبلغ المقدر + مبلغ آخر جولة حقيقية (كما في getFinalAmountAttribute) — الليبلات لا تُحسب */
+    public static function finalAmountSql(): string
+    {
+        $labels = FieldVisitStatus::labelIds();
+        $real   = $labels ? ' AND (fv.field_visit_status_id IS NULL OR fv.field_visit_status_id NOT IN (' . implode(',', $labels) . '))' : '';
+
+        return "(COALESCE(members.estimated_amount, 0) + COALESCE((SELECT fv.estimated_amount FROM field_visits fv WHERE fv.member_id = members.id{$real} ORDER BY fv.created_at DESC, fv.id DESC LIMIT 1), 0))";
+    }
 
     protected $fillable = [
         'full_name', 'age', 'gender', 'mother_name', 'national_id',
@@ -103,14 +109,21 @@ class Member extends Model
             ->orderByDesc('notes.id');
     }
 
+    /** الجولات الحقيقية — الليبلات (مثل «لازم زيارة») لا تُحسب جولة؛ هي في labelVisits */
     public function fieldVisits()
     {
-        return $this->hasMany(\App\Models\FieldVisit::class)->latest();
+        return $this->hasMany(\App\Models\FieldVisit::class)->withoutLabels()->latest();
     }
 
     public function latestFieldVisit()
     {
-        return $this->hasOne(\App\Models\FieldVisit::class)->latest();
+        return $this->hasOne(\App\Models\FieldVisit::class)->withoutLabels()->latest();
+    }
+
+    /** ليبلات الجولة (مثل «لازم زيارة»): تُعرض شارة بجانب المستفيد، لا جولة */
+    public function labelVisits()
+    {
+        return $this->hasMany(\App\Models\FieldVisit::class)->labels()->latest();
     }
 
     public function paymentBatchEntries()
@@ -126,7 +139,7 @@ class Member extends Model
         } elseif ($this->relationLoaded('latestFieldVisit')) {
             $visitAmt = $this->latestFieldVisit?->estimated_amount ?? 0;
         } else {
-            $visitAmt = \App\Models\FieldVisit::where('member_id', $this->id)->latest()->value('estimated_amount') ?? 0;
+            $visitAmt = $this->fieldVisits()->value('estimated_amount') ?? 0;
         }
         return (float)($this->estimated_amount ?? 0) + (float)$visitAmt;
     }

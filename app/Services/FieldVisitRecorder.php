@@ -84,7 +84,10 @@ class FieldVisitRecorder
         }
 
         // client_id فقط حين يوجد: نموذج صفحة العضو لا يحتاج عمود العمل الميداني
-        $member->fieldVisits()->create($data + ['created_by' => Auth::id()] + array_filter(['client_id' => $clientId]));
+        $visit = $member->fieldVisits()->create($data + ['created_by' => Auth::id()] + array_filter(['client_id' => $clientId]));
+        if (! $visit->isLabel()) {
+            FieldVisit::clearLabelsFor($member->id); // زيارة حقيقية سُجّلت: يزول ليبل «لازم زيارة»
+        }
         ActivityLogger::log('created', "إضافة جولة ميدانية للمستفيد: {$member->full_name}", $member);
 
         return 'created';

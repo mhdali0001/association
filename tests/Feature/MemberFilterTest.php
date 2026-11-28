@@ -37,6 +37,7 @@ beforeEach(function () {
     Schema::create('field_visits', function (Blueprint $table) {
         $table->id();
         $table->foreignId('member_id');
+        $table->unsignedBigInteger('field_visit_status_id')->nullable();
         $table->boolean('has_video')->nullable();
         $table->boolean('has_special_case')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
@@ -97,4 +98,27 @@ it('finds names whatever the spelling: hamza, taa marbuta, alef maqsura, diacrit
         ->and($search('مصطفي'))->toBe(1)
         ->and($search('ايمان'))->toBe(1)       // second person
         ->and($search('سعيد'))->toBe(0);
+});
+
+it('treats «لازم زيارة» as a label: «بدون جولة» includes them, the status filter finds them, visit counts ignore them', function () {
+    Schema::create('field_visit_statuses', function (Blueprint $table) {
+        $table->id();
+        $table->string('name');
+        $table->boolean('is_active')->default(true);
+        $table->timestamps();
+    });
+    \App\Models\FieldVisitStatus::insert([['id' => 1, 'name' => 'تمت الزيارة'], ['id' => 10, 'name' => 'لازم زيارة']]);
+    $labelOnly = Member::create(['full_name' => 'ليبل فقط']);
+    FieldVisit::forceCreate(['member_id' => $labelOnly->id, 'field_visit_status_id' => 10]);
+    $both = Member::create(['full_name' => 'زيارة وليبل']);
+    FieldVisit::forceCreate(['member_id' => $both->id, 'field_visit_status_id' => 1]);
+    FieldVisit::forceCreate(['member_id' => $both->id, 'field_visit_status_id' => 10]);
+    // from beforeEach: «زارتها جولة» (a visit), «بلا جولة» and «حالة نهائية أخرى» (no visit)
+
+    expect(exportCount('field_visit_status_id[]=10'))->toBe(2)
+        ->and(exportCount('field_visit_status_id[]=none'))->toBe(3)              // بلا جولة، حالة نهائية أخرى، ليبل فقط
+        ->and(exportCount('field_visit_status_id[]=1'))->toBe(1)
+        ->and(exportCount('field_visit_status_id[]=none&field_visit_status_id[]=10'))->toBe(4)
+        ->and(exportCount('fv_count=1'))->toBe(2)                                 // زارتها جولة، زيارة وليبل
+        ->and(exportCount('fv_count=0'))->toBe(3);
 });

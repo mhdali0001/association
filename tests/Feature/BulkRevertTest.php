@@ -446,3 +446,91 @@ it('refuses the estimated amount and the final amount together, or an empty fina
 
     expect((float) $m->fresh()->estimated_amount)->toBe(1000.0)->and(BulkRevertSession::count())->toBe(0);
 });
+
+it('clearing the visit status deletes visits left with nothing in them, keeps real visits, and undo brings them back', function () {
+    $a = Member::create(['full_name' => 'أ']);                       // gets a status-only visit from the bulk edit below
+    $b = Member::create(['full_name' => 'ب']);                       // a real visit
+    $real = FieldVisit::create(['member_id' => $b->id, 'field_visit_status_id' => 10, 'visit_date' => '2026-11-01', 'visitor' => 'هناء']);
+    $c = Member::create(['full_name' => 'ج']);                       // an old real visit, then a status-only one
+    $old = FieldVisit::create(['member_id' => $c->id, 'field_visit_status_id' => 1, 'visit_date' => '2026-10-01']);
+    $this->travel(1)->minutes();
+    bulkEdit([$a->id], ['field_visit_status_id' => 10]);              // «لازم زيارة»
+    FieldVisit::create(['member_id' => $c->id, 'field_visit_status_id' => 10]);
+    $this->travel(1)->minutes();
+
+    bulkEdit([$a->id, $b->id, $c->id], ['field_visit_status_id' => ''])  // «بدون»
+        ->assertSessionHas('success', fn ($msg) => str_contains($msg, 'حُذفت 2 جولة'));
+
+    expect(FieldVisit::where('member_id', $a->id)->count())->toBe(0)
+        ->and($real->fresh()->field_visit_status_id)->toBeNull()
+        ->and($real->fresh()->visitor)->toBe('هناء')
+        ->and(FieldVisit::where('member_id', $c->id)->pluck('id')->all())->toBe([$old->id])
+        ->and($old->fresh()->field_visit_status_id)->toBe(1);
+
+    undo(BulkRevertSession::orderByDesc('id')->first())->assertOk()->assertJson(['restored' => 3]);
+
+    expect(FieldVisit::where('member_id', $a->id)->value('field_visit_status_id'))->toBe(10)
+        ->and($real->fresh()->field_visit_status_id)->toBe(10)
+        ->and(FieldVisit::where('member_id', $c->id)->count())->toBe(2)
+        ->and(FieldVisit::where('member_id', $c->id)->orderByDesc('id')->value('field_visit_status_id'))->toBe(10)
+        ->and($old->fresh()->field_visit_status_id)->toBe(1);
+});
+
+function visitStatuses(): void
+{
+    Schema::create('field_visit_statuses', function (Blueprint $table) {
+        $table->id();
+        $table->string('name');
+        $table->string('color')->nullable();
+        $table->boolean('is_active')->default(true);
+        $table->timestamps();
+    });
+    \App\Models\FieldVisitStatus::insert([['id' => 1, 'name' => 'تمت الزيارة'], ['id' => 10, 'name' => 'لازم زيارة']]);
+}
+
+it('«لازم زيارة» is a label: never written over a real visit, not counted as a visit, removed by «بدون», and undoable', function () {
+    visitStatuses();
+    $a = Member::create(['full_name' => 'أ', 'estimated_amount' => 1000]);   // no visit
+    $b = Member::create(['full_name' => 'ب', 'estimated_amount' => 1000]);   // a real visit
+    $real = FieldVisit::create(['member_id' => $b->id, 'field_visit_status_id' => 1, 'visit_date' => '2026-11-01', 'estimated_amount' => 2000]);
+    $this->travel(1)->minutes();
+
+    bulkEdit([$a->id, $b->id], ['field_visit_status_id' => 10]);
+    expect($real->fresh()->field_visit_status_id)->toBe(1)                     // the visit result is kept
+        ->and($a->fieldVisits()->count())->toBe(0)->and($a->labelVisits()->count())->toBe(1)
+        ->and($b->fieldVisits()->count())->toBe(1)->and($b->labelVisits()->count())->toBe(1)
+        ->and($b->fresh()->final_amount)->toBe(3000.0);                        // the label has no amount and is skipped
+
+    bulkEdit([$a->id, $b->id], ['field_visit_status_id' => 10]);                // again: no second label
+    expect(FieldVisit::where('field_visit_status_id', 10)->count())->toBe(2);
+
+    bulkEdit([$a->id, $b->id], ['field_visit_status_id' => '']);                // «بدون»: the labels go, the visit stays
+    expect(FieldVisit::where('field_visit_status_id', 10)->count())->toBe(0)
+        ->and($real->fresh()->field_visit_status_id)->toBe(1);
+
+    undo(BulkRevertSession::orderByDesc('id')->first())->assertOk()->assertJson(['restored' => 2]);
+    expect(FieldVisit::where('field_visit_status_id', 10)->count())->toBe(2)->and($real->fresh()->field_visit_status_id)->toBe(1);
+});
+
+it('undoing «لازم زيارة» removes only the labels it added', function () {
+    visitStatuses();
+    $b = Member::create(['full_name' => 'ب']);
+    $real = FieldVisit::create(['member_id' => $b->id, 'field_visit_status_id' => 1, 'visit_date' => '2026-11-01']);
+    $this->travel(1)->minutes();
+    bulkEdit([$b->id], ['field_visit_status_id' => 10]);
+
+    undo(BulkRevertSession::sole())->assertOk()->assertJson(['restored' => 1]);
+
+    expect(FieldVisit::where('member_id', $b->id)->pluck('id')->all())->toBe([$real->id])
+        ->and($real->fresh()->field_visit_status_id)->toBe(1);
+});
+
+it('a recorded real visit clears the «لازم زيارة» label', function () {
+    visitStatuses();
+    $m = Member::create(['full_name' => 'أ']);
+    bulkEdit([$m->id], ['field_visit_status_id' => 10]);
+    FieldVisit::create(['member_id' => $m->id, 'field_visit_status_id' => 1, 'visit_date' => '2026-11-29']);
+
+    expect(FieldVisit::clearLabelsFor($m->id))->toBe(1)
+        ->and($m->labelVisits()->count())->toBe(0)->and($m->fieldVisits()->count())->toBe(1);
+});

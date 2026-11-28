@@ -8,6 +8,8 @@ use Illuminate\Http\Request;
 
 trait FiltersMembersQuery
 {
+    use FiltersVisitStatus;
+
     protected function applyNoneFilter($query, string $column, array $ids, bool $stringColumn = false): void
     {
         if (empty($ids)) return;
@@ -121,15 +123,13 @@ trait FiltersMembersQuery
                 if (in_array('none',   $shamCash)) $q->orWhereNull('sham_cash_account');
             });
         }
-        $includeNoVisit    = in_array('none', $fieldVisitStatusIds);
-        $realStatusIds     = array_values(array_filter($fieldVisitStatusIds, fn($id) => $id !== 'none'));
         $hasOtherFvFilters = !empty($fvHouseTypeIds) || !empty($fvHouseConditionIds) || !empty($fvVisitors)
             || !empty($fvCreatedByIds)
             || $fvDateFrom !== '' || $fvDateTo !== ''
             || $fvAmountFrom !== '' || $fvAmountTo !== ''
             || $fvNotes !== '' || $fvHasVideo !== '' || $fvHasSpecialCase !== '';
-        $applyFvFilters = function ($q) use ($realStatusIds, $fvHouseTypeIds, $fvHouseConditionIds, $fvVisitors, $fvCreatedByIds, $fvDateFrom, $fvDateTo, $fvAmountFrom, $fvAmountTo, $fvNotes, $fvHasVideo, $fvHasSpecialCase) {
-            $this->applyNoneFilter($q, 'field_visit_status_id', $realStatusIds);
+        $applyFvFilters = function ($q, array $statusIds) use ($fvHouseTypeIds, $fvHouseConditionIds, $fvVisitors, $fvCreatedByIds, $fvDateFrom, $fvDateTo, $fvAmountFrom, $fvAmountTo, $fvNotes, $fvHasVideo, $fvHasSpecialCase) {
+            $this->applyNoneFilter($q, 'field_visit_status_id', $statusIds);
             $this->applyNoneFilter($q, 'house_type_id', $fvHouseTypeIds);
             $this->applyNoneFilter($q, 'house_condition_id', $fvHouseConditionIds);
             if (!empty($fvVisitors))            $q->whereIn('visitor', $fvVisitors);
@@ -144,13 +144,7 @@ trait FiltersMembersQuery
             if ($fvHasSpecialCase === '1')      $q->where('has_special_case', true);
             elseif ($fvHasSpecialCase === '0')  $q->where(fn($s) => $s->where('has_special_case', false)->orWhereNull('has_special_case'));
         };
-        if ($includeNoVisit && (!empty($realStatusIds) || $hasOtherFvFilters)) {
-            $query->where(fn($q) => $q->doesntHave('fieldVisits')->orWhereHas('fieldVisits', $applyFvFilters));
-        } elseif ($includeNoVisit) {
-            $query->doesntHave('fieldVisits');
-        } elseif (!empty($realStatusIds) || $hasOtherFvFilters) {
-            $query->whereHas('fieldVisits', $applyFvFilters);
-        }
+        $this->applyVisitStatusFilter($query, $fieldVisitStatusIds, $hasOtherFvFilters, $applyFvFilters);
         if ($fvCount !== '') {
             if ($fvCount === '0') {
                 $query->doesntHave('fieldVisits');
@@ -165,8 +159,8 @@ trait FiltersMembersQuery
         if ($estimatedFrom !== '') $query->where('estimated_amount', '>=', (float) str_replace(',', '', $estimatedFrom));
         if ($estimatedTo   !== '') $query->where('estimated_amount', '<=', (float) str_replace(',', '', $estimatedTo));
         // المبلغ النهائي = المبلغ المقدر + مبلغ آخر جولة ميدانية
-        if ($finalFrom !== '') $query->whereRaw(Member::FINAL_AMOUNT_SQL . ' >= (? + 0)', [(float) str_replace(',', '', $finalFrom)]);
-        if ($finalTo   !== '') $query->whereRaw(Member::FINAL_AMOUNT_SQL . ' <= (? + 0)', [(float) str_replace(',', '', $finalTo)]);
+        if ($finalFrom !== '') $query->whereRaw(Member::finalAmountSql() . ' >= (? + 0)', [(float) str_replace(',', '', $finalFrom)]);
+        if ($finalTo   !== '') $query->whereRaw(Member::finalAmountSql() . ' <= (? + 0)', [(float) str_replace(',', '', $finalTo)]);
         // عدد دفعات غير مسجّل = لم يُدفع له بعد، فيظهر في فلتر «0 دفعات»
         if ($paymentsCountFrom !== '') $query->whereRaw('COALESCE(members.payments_count, 0) >= ?', [(int) $paymentsCountFrom]);
         if ($paymentsCountTo   !== '') $query->whereRaw('COALESCE(members.payments_count, 0) <= ?', [(int) $paymentsCountTo]);

@@ -109,6 +109,7 @@ class CustomMembersExport extends DefaultValueBinder implements
                 'notes'                     => 'ملاحظة',
             ],
             'الجولة الميدانية' => [
+                'visit_labels'               => 'ليبل الجولة (مثل لازم زيارة)',
                 'field_visits_count'         => 'عدد الجولات',
                 'last_visit_date'            => 'تاريخ آخر جولة',
                 'last_visit_visitor'         => 'زائر آخر جولة',
@@ -175,6 +176,7 @@ class CustomMembersExport extends DefaultValueBinder implements
         if (array_intersect($this->columns, $visitKeys) || in_array('final_amount', $this->columns)) {
             $with['fieldVisits'] = fn($q) => $q->latest()->with(['status', 'houseType', 'houseCondition']);
         }
+        if (in_array('visit_labels', $this->columns)) $with[] = 'labelVisits.status';
 
         return $this->query->with($with);
     }
@@ -249,6 +251,7 @@ class CustomMembersExport extends DefaultValueBinder implements
                 'representative'            => $m->representative?->name ?? '',
                 'data_entry_name'           => $m->data_entry_name ?? '',
                 'notes'                     => $m->notes ?? '',
+                'visit_labels'               => $m->labelVisits?->map(fn ($l) => $l->status?->name)->filter()->unique()->implode('، ') ?? '',
                 'field_visits_count'         => $m->fieldVisits?->count() ?? 0,
                 'last_visit_date'            => $lastVisit?->visit_date?->format('Y-m-d') ?? '',
                 'last_visit_visitor'         => $lastVisit?->visitor ?? '',

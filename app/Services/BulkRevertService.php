@@ -40,12 +40,12 @@ class BulkRevertService
      * ينفّذ عملية جماعية قابلة للتراجع — الحفظ قبلها وتنفيذها والحفظ بعدها معاً أو لا شيء.
      * $fields: حقول «التعديل الجماعي» (bulk_update)؛ عمليات النقاط تُعرف حقولها من نوعها.
      */
-    public static function run(array $memberIds, string $operation, string $description, callable $apply, array $fields = []): BulkRevertSession
+    public static function run(array $memberIds, string $operation, string $description, callable $apply, array $fields = [], array $values = []): BulkRevertSession
     {
         $fields = $operation === 'bulk_update' ? array_values(array_unique($fields)) : self::SCORE_FIELDS;
 
-        return DB::transaction(function () use ($memberIds, $operation, $description, $apply, $fields) {
-            $session = self::capture($memberIds, $operation, $description, $fields);
+        return DB::transaction(function () use ($memberIds, $operation, $description, $apply, $fields, $values) {
+            $session = self::capture($memberIds, $operation, $description, $fields, $values);
             $apply();
             self::recordAfter($session, $fields);
 
@@ -507,7 +507,7 @@ class BulkRevertService
         return implode('، ', array_map(fn ($field) => $labels[$field] ?? $field, $fields));
     }
 
-    private static function capture(array $memberIds, string $operation, string $description, array $fields): BulkRevertSession
+    private static function capture(array $memberIds, string $operation, string $description, array $fields, array $values = []): BulkRevertSession
     {
         $members = Member::with('scores')->whereIn('id', $memberIds)->get();
 
@@ -518,14 +518,18 @@ class BulkRevertService
             'affected_count' => $members->count(),
         ]);
 
-        $visits   = self::visitColumns($fields) ? BulkMemberUpdater::latestVisits($members->modelKeys()) : null;
+        $visits   = self::visitColumns($fields) ? BulkMemberUpdater::visitsByMember($members->modelKeys()) : null;
         $payments = self::paymentColumns($fields) ? PaymentInfo::whereIn('member_id', $members->modelKeys())->get()->keyBy('member_id') : null;
 
         $now  = now();
-        $rows = $members->map(function (Member $member) use ($session, $fields, $visits, $payments, $now) {
+        $rows = $members->map(function (Member $member) use ($session, $fields, $values, $visits, $payments, $now) {
             $before = $member->only(self::memberColumns($fields)) + ['__fields' => $fields];
             if ($visits !== null) {
-                $before['__visit'] = self::visitState($visits->get($member->id), $fields);
+                // الجولة التي ستعدّلها العملية (بقاعدة BulkMemberUpdater نفسها — الليبل لا يُكتب فوق زيارة حقيقية)،
+                // وأكبر رقم جولة قبلها: ما فوقه أنشأته العملية
+                $own = $visits->get($member->id, collect());
+                $before['__visit']     = self::visitState($values ? BulkMemberUpdater::targetVisit($own, $values) : $own->last(), $fields);
+                $before['__visit_max'] = (int) $own->max('id');
             }
             if ($payments !== null) {
                 $before['__payment'] = $payments->get($member->id)?->only(self::paymentColumns($fields));
@@ -556,11 +560,17 @@ class BulkRevertService
             $ids      = $items->pluck('member_id')->all();
             $members  = Member::with('scores')->whereIn('id', $ids)->get()->keyBy('id');
             $visits   = self::visitColumns($fields) ? BulkMemberUpdater::latestVisits($ids) : collect();
+            // الجولة التي عدّلتها العملية نفسها — وقد تكون حذفتها (أُفرغت حالتها ولم يبقَ فيها شيء)
+            $touched  = self::visitColumns($fields)
+                ? FieldVisit::whereIn('id', $items->pluck('member_snapshot')->pluck('__visit.id')->filter()->all())->get()->keyBy('id') : collect();
             $payments = self::paymentColumns($fields) ? PaymentInfo::whereIn('member_id', $ids)->get()->keyBy('member_id') : collect();
 
-            $rows = $items->map(function (BulkRevertItem $item) use ($fields, $members, $visits, $payments) {
+            $rows = $items->map(function (BulkRevertItem $item) use ($fields, $members, $visits, $touched, $payments) {
                 $before  = $item->member_snapshot;
-                $visit   = $visits->get($item->member_id);
+                $visit   = isset($before['__visit']['id']) ? $touched->get($before['__visit']['id']) : $visits->get($item->member_id);
+                if (! isset($before['__visit']['id']) && $visit && $visit->id <= ($before['__visit_max'] ?? 0)) {
+                    $visit = null; // جولة كانت موجودة قبل العملية — لم تُنشئها هي
+                }
                 $created = array_key_exists('__visit', $before) && $before['__visit'] === null && $visit !== null;
                 $member  = $members->get($item->member_id);
                 $before['__after'] = $member ? self::state($member, $visit, $payments->get($item->member_id), $fields, $created) : null;
@@ -594,11 +604,14 @@ class BulkRevertService
             }
         }
 
-        if (($columns = self::visitColumns($fields)) && $visit) {
+        if ($columns = self::visitColumns($fields)) {
             if ($createdVisit) {
-                $visit->delete();
-            } elseif (isset($before['__visit'])) {
+                $visit?->delete();
+            } elseif (isset($before['__visit']) && $visit) {
                 $visit->update(Arr::only($before['__visit'], $columns));
+            } elseif (isset($before['__visit'])) {
+                // حذفتها العملية (لم يبقَ فيها شيء بعد إفراغ حالتها): تُعاد كما كانت
+                FieldVisit::create(['member_id' => $member->id] + Arr::only($before['__visit'], $columns));
             }
         }
 

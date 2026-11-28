@@ -36,6 +36,20 @@
                     </div>
                 @endif
                 <div class="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {{-- ليبلات الجولة (مثل «لازم زيارة»): تذكير لا جولة — تزول وحدها عند تسجيل زيارة حقيقية --}}
+                    @foreach($member->labelVisits as $label)
+                        <span class="inline-flex items-center gap-1 text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 rounded-full px-2 py-0.5"
+                              title="منذ {{ $label->created_at?->format('Y/m/d') }}">
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            {{ $label->status?->name }}
+                            <form method="POST" action="{{ route('field-visits.destroy', [$member, $label]) }}" class="inline-flex"
+                                  onsubmit="return confirm('إزالة «{{ $label->status?->name }}» عن هذا المستفيد؟')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" title="إزالة" class="opacity-60 hover:opacity-100 font-black leading-none">×</button>
+                            </form>
+                        </span>
+                    @endforeach
                     @if($member->verificationStatus)
                         <span class="text-xs bg-white/20 text-white border border-white/30 rounded-full px-2 py-0.5 font-medium backdrop-blur-sm">
                             {{ $member->verificationStatus->name }}

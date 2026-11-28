@@ -2028,7 +2028,7 @@ function bulkEditSummary() {
         }
         var line = '• ' + field.querySelector('label').textContent.trim() + ' ← ' + (value === '' ? 'بدون (سيُفرَّغ هذا الحقل)' : value);
         if (value === '' && cb.value === 'field_visit_status_id') {
-            line += ' — ولا تُنشأ جولة لمن ليس له جولة';
+            line += ' — الجولة التي لا يبقى فيها شيء (كانت حالة فقط، مثل «لازم زيارة») تُحذف، ولا تُنشأ جولة لمن ليس له جولة';
         }
         if (cb.value === 'final_amount') {
             line += ' (يُعدَّل المبلغ المقدر لكل مستفيد = هذا المبلغ − مبلغ جولته الأخيرة)';
@@ -2360,6 +2360,7 @@ function toggleDuplicates() {
                             <div class="font-bold text-gray-900 text-sm leading-snug truncate">{{ $member->full_name }}</div>
                             <div class="flex items-center gap-2 mt-0.5 text-xs text-gray-500">
                                 @if($member->dossier_number)<span class="font-mono font-semibold text-gray-700">{{ $member->dossier_number }}</span>@endif
+                                @include('members._visit-labels')
                                 @if($member->national_id)<span class="font-mono">{{ $member->national_id }}</span>@endif
                                 @if($member->phone)<span>{{ $member->phone }}</span>@endif
                             </div>
@@ -2625,6 +2626,7 @@ function toggleDuplicates() {
                                             @if($member->dossier_number)
                                                 <span class="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-gray-500 bg-gray-100 rounded px-1.5 py-px">#{{ $member->dossier_number }}</span>
                                             @endif
+                                            @include('members._visit-labels')
                                             @if($member->national_id)
                                                 <span class="font-mono text-[11px] text-gray-400">{{ $member->national_id }}</span>
                                             @endif
