@@ -796,13 +796,20 @@
     <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-32">
 
         {{-- Table header bar --}}
-        <div class="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-gradient-to-l from-violet-50 to-white">
-            <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-gray-100 bg-gradient-to-l from-violet-50 to-white">
+            <div class="flex flex-wrap items-center gap-3">
                 <label class="flex items-center gap-2 cursor-pointer select-none">
                     <input type="checkbox" id="select-all-cb"
                            class="w-4 h-4 rounded border-gray-300 text-violet-600 focus:ring-violet-400 cursor-pointer">
                     <span class="text-sm font-bold text-gray-700">تحديد الكل في الصفحة</span>
                 </label>
+                @if($totalCount > $members->count())
+                    <button type="button" id="select-all-filtered-btn" onclick="selectAllFiltered()"
+                            class="inline-flex items-center gap-1.5 text-xs font-bold text-violet-700 bg-white border border-violet-200 hover:bg-violet-100 rounded-lg px-2.5 py-1 transition-colors">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
+                        تحديد الجميع ({{ $fmt($totalCount) }})
+                    </button>
+                @endif
                 <span id="selected-badge"
                       class="hidden bg-violet-100 text-violet-700 text-xs font-bold rounded-full px-2.5 py-1">
                     0 محدد
@@ -812,6 +819,9 @@
                 صفحة {{ $members->currentPage() }} · {{ $fmt($members->total()) }} عضو
             </span>
         </div>
+
+        {{-- Select-all-filtered banner (filled by JS) --}}
+        <div id="select-all-banner" class="hidden px-5 py-2.5 text-sm text-center leading-relaxed border-b border-violet-100 bg-violet-50 text-violet-800"></div>
 
         @if($members->isEmpty())
             <div class="text-center py-20 text-gray-400 text-sm">
@@ -916,7 +926,7 @@
                     <p class="text-xs text-gray-500 leading-none">محدد</p>
                     <p class="font-black text-gray-800 text-lg leading-tight">
                         <span id="action-selected-count">0</span>
-                        <span class="text-xs font-normal text-gray-400">/ {{ $members->count() }} في الصفحة</span>
+                        <span id="action-selected-suffix" class="text-xs font-normal text-gray-400">/ {{ $members->count() }} في الصفحة</span>
                     </p>
                 </div>
             </div>
@@ -1198,20 +1208,37 @@ document.addEventListener('DOMContentLoaded', function () {
 
 // ── Checkbox Logic ─────────────────────────────────────────────────────
 
-var selectedCount = 0;
+var selectedCount  = 0;
+// «تحديد الجميع»: every member matching the filter, on all pages — the
+// selected button is then sent as apply_to=filtered (same query as «الكل»).
+var allFiltered    = false;
+var FILTERED_TOTAL = {{ (int) $totalCount }};
+var FILTERED_FMT   = @json($fmt($totalCount));
 
 function updateUI() {
-    selectedCount = document.querySelectorAll('.member-cb:checked').length;
-    var total     = document.querySelectorAll('.member-cb').length;
+    var pageChecked = document.querySelectorAll('.member-cb:checked').length;
+    var total       = document.querySelectorAll('.member-cb').length;
+    if (allFiltered && (total === 0 || pageChecked < total)) allFiltered = false;
 
-    document.getElementById('selected-badge').textContent = selectedCount + ' محدد';
-    document.getElementById('selected-badge').classList.toggle('hidden', selectedCount === 0);
+    selectedCount = allFiltered ? FILTERED_TOTAL : pageChecked;
+    var shown     = allFiltered ? FILTERED_FMT : String(pageChecked);
 
-    document.getElementById('action-selected-count').textContent = selectedCount;
-    document.getElementById('apply-selected-count').textContent  = selectedCount;
+    var badge = document.getElementById('selected-badge');
+    badge.textContent = allFiltered ? 'الجميع محدد (' + FILTERED_FMT + ')' : pageChecked + ' محدد';
+    badge.classList.toggle('hidden', selectedCount === 0);
+
+    document.getElementById('action-selected-count').textContent = shown;
+    document.getElementById('apply-selected-count').textContent  = shown;
+    document.getElementById('action-selected-suffix').textContent = allFiltered
+        ? 'عضو · كل الصفحات'
+        : '/ ' + total + ' في الصفحة';
 
     var applyBtn = document.getElementById('apply-selected-btn');
     applyBtn.disabled = selectedCount === 0;
+    applyBtn.value    = allFiltered ? 'filtered' : 'selected';
+
+    var allBtn = document.getElementById('select-all-filtered-btn');
+    if (allBtn) allBtn.style.display = allFiltered ? 'none' : '';
 
     // highlight selected rows
     document.querySelectorAll('.member-row').forEach(function(row) {
@@ -1221,8 +1248,41 @@ function updateUI() {
 
     // update select-all state
     var selectAll = document.getElementById('select-all-cb');
-    selectAll.indeterminate = selectedCount > 0 && selectedCount < total;
-    selectAll.checked = total > 0 && selectedCount === total;
+    selectAll.indeterminate = pageChecked > 0 && pageChecked < total;
+    selectAll.checked = total > 0 && pageChecked === total;
+
+    renderSelectAllBanner(total, pageChecked);
+}
+
+function renderSelectAllBanner(total, pageChecked) {
+    var banner = document.getElementById('select-all-banner');
+    var link   = 'class="font-bold underline mr-1"';
+    var html   = '';
+    if (allFiltered) {
+        html = 'تم تحديد <b>جميع الـ ' + FILTERED_FMT + ' عضو</b> المطابقين للفلتر في كل الصفحات.'
+             + ' <button type="button" ' + link + ' onclick="clearSelection()">إلغاء التحديد</button>';
+    } else if (total > 0 && pageChecked === total && FILTERED_TOTAL > total) {
+        html = 'تم تحديد الـ ' + total + ' عضو الموجودين في هذه الصفحة.'
+             + ' <button type="button" ' + link + ' onclick="selectAllFiltered()">تحديد جميع الـ ' + FILTERED_FMT + ' عضو المطابقين للفلتر</button>';
+    }
+    banner.innerHTML = html;
+    banner.classList.toggle('hidden', html === '');
+}
+
+function setPageChecks(checked) {
+    document.querySelectorAll('.member-cb').forEach(function(cb) { cb.checked = checked; });
+}
+
+function selectAllFiltered() {
+    setPageChecks(true);
+    allFiltered = FILTERED_TOTAL > 0;
+    updateUI();
+}
+
+function clearSelection() {
+    allFiltered = false;
+    setPageChecks(false);
+    updateUI();
 }
 
 function toggleRowCheck(row) {
@@ -1231,9 +1291,8 @@ function toggleRowCheck(row) {
 }
 
 document.getElementById('select-all-cb').addEventListener('change', function() {
-    document.querySelectorAll('.member-cb').forEach(function(cb) {
-        cb.checked = document.getElementById('select-all-cb').checked;
-    });
+    if (!this.checked) allFiltered = false;
+    setPageChecks(this.checked);
     updateUI();
 });
 
@@ -1244,15 +1303,19 @@ document.querySelectorAll('.member-cb').forEach(function(cb) {
 // ── Confirm before apply ───────────────────────────────────────────────
 
 function confirmApply(type) {
-    var deduction = document.getElementById('deduction-input').value;
-    if (deduction === '' || parseInt(deduction) < 0) {
-        alert('يرجى إدخال عدد النقاط المراد انقاصها.');
+    syncPointsInput();
+    var isAdd  = document.querySelector('input[name="ba_mode"]:checked').value === 'add';
+    var points = parseInt(document.getElementById(isAdd ? 'addition-input' : 'deduction-input').value, 10) || 0;
+    if (points <= 0) {
+        alert(isAdd ? 'يرجى إدخال عدد النقاط المراد إضافتها.' : 'يرجى إدخال عدد النقاط المراد انقاصها.');
         return false;
     }
 
-    var reason = document.getElementById('reason-input').value.trim();
-    var cnt    = type === 'selected' ? selectedCount : {{ $totalCount }};
-    var msg    = 'هل أنت متأكد؟\n\nالانقاص: ' + parseInt(deduction) + ' نقطة\nعدد الأعضاء: ' + cnt;
+    var reasonEl = document.getElementById(isAdd ? 'addition-reason-input' : 'deduction-reason-input');
+    var reason   = reasonEl ? reasonEl.value.trim() : '';
+    var all      = type === 'filtered' || allFiltered;
+    var msg      = 'هل أنت متأكد؟\n\n' + (isAdd ? 'الإضافة: ' : 'الانقاص: ') + points + ' نقطة'
+                 + '\nعدد الأعضاء: ' + (all ? FILTERED_FMT + ' (كل المطابقين للفلتر في كل الصفحات)' : selectedCount);
     if (reason) msg += '\nالسبب: ' + reason;
 
     return confirm(msg);
