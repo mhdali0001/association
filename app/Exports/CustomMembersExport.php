@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Builder;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -27,7 +28,7 @@ class CustomMembersExport extends DefaultValueBinder implements
     protected Builder $query;
     protected array   $columns;
 
-    private static array $STRING_KEYS = ['national_id', 'iban', 'barcode', 'iban_ai', 'barcode_ai'];
+    private static array $STRING_KEYS = ['national_id', 'phone', 'phone2', 'iban', 'barcode', 'iban_ai', 'barcode_ai'];
 
     // ── Column registry ──────────────────────────────────────────────────
     public static function groups(): array
@@ -204,8 +205,8 @@ class CustomMembersExport extends DefaultValueBinder implements
                 'mother_name'               => $m->mother_name ?? '',
                 'second_person'             => $m->second_person ?? '',
                 'created_at'                => $m->created_at?->format('Y-m-d') ?? '',
-                'phone'                     => $m->phone ?? '',
-                'phone2'                    => $m->phone2 ?? '',
+                'phone'                     => PhoneNumber::normalize($m->phone),
+                'phone2'                    => PhoneNumber::normalize($m->phone2),
                 'network'                   => $m->network ?? '',
                 'current_address'           => $m->current_address ?? '',
                 'region'                    => $m->region?->name ?? '',

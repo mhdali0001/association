@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Support\PhoneNumber;
 use Illuminate\Database\Eloquent\Builder;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -23,8 +24,8 @@ class MembersExport extends DefaultValueBinder implements FromQuery, WithHeading
 {
     protected Builder $query;
 
-    // Columns that must always be written as strings
-    private const STRING_COLUMNS = ['AH', 'AI', 'BK', 'BL'];
+    // Columns that must always be written as strings (H, I = phone, phone2)
+    private const STRING_COLUMNS = ['H', 'I', 'AH', 'AI', 'BK', 'BL'];
 
     public function __construct(Builder $query)
     {
@@ -147,8 +148,8 @@ class MembersExport extends DefaultValueBinder implements FromQuery, WithHeading
             $member->gender                     ?? '',
             $member->mother_name                ?? '',
             $member->second_person              ?? '',
-            $member->phone                      ?? '',
-            $member->phone2                     ?? '',
+            PhoneNumber::normalize($member->phone),
+            PhoneNumber::normalize($member->phone2),
             $member->network                    ?? '',
             $member->region?->name              ?? '',
             $member->current_address            ?? '',

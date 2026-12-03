@@ -21,6 +21,7 @@ use App\Services\BulkMemberUpdater;
 use App\Services\BulkRevertService;
 use App\Services\BulkScoreAdjuster;
 use App\Services\MemberEditReverter;
+use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Auth;
@@ -223,7 +224,7 @@ class MemberController extends Controller
             // الاسم المعروض: رقم الإضبارة + الاسم الكامل (الأول، الأب، العائلة).
             // يوضع كاملاً في حقل الاسم الأول حتى يظهر بنفس الترتيب مهما كان إعداد ترتيب الأسماء في الموبايل.
             $name   = $escape(preg_replace('/\s+/u', ' ', trim($m->dossier_number . ' ' . $m->full_name)));
-            $phones = array_unique(array_filter([$this->toVcardPhone($m->phone), $this->toVcardPhone($m->phone2)]));
+            $phones = array_unique(array_filter([PhoneNumber::international($m->phone), PhoneNumber::international($m->phone2)]));
 
             $vcf .= "BEGIN:VCARD\r\nVERSION:3.0\r\n";
             $vcf .= "FN:{$name}\r\nN:;{$name};;;\r\n";
@@ -240,18 +241,6 @@ class MemberController extends Controller
             'جهات-اتصال-' . now()->format('Y-m-d') . '.vcf',
             ['Content-Type' => 'text/vcard; charset=utf-8']
         );
-    }
-
-    /**
-     * رقم سوري محلي (09xxxxxxxx) يتحول إلى الصيغة الدولية +9639xxxxxxxx ليعمل أيضاً مع واتساب.
-     */
-    private function toVcardPhone(?string $phone): ?string
-    {
-        $digits = preg_replace('/[^\d+]/', '', (string) $phone);
-        if ($digits === '') return null;
-        if (preg_match('/^09\d{8}$/', $digits)) return '+963' . substr($digits, 1);
-        if (preg_match('/^00963(\d{9})$/', $digits, $m)) return '+963' . $m[1];
-        return $digits;
     }
 
     public function create()

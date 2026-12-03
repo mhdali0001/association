@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Support\PhoneNumber;
 use App\Models\Sector;
 use Maatwebsite\Excel\Concerns\Exportable;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -31,6 +32,9 @@ class SectorMembersFullExport extends DefaultValueBinder implements
     // IBAN column letter (O)
     private const IBAN_COL = 'O';
 
+    // Phone columns (G, H): text, otherwise Excel drops the leading zero
+    private const PHONE_COLS = ['G', 'H'];
+
     public function __construct(
         protected Sector $sector,
         protected \Illuminate\Support\Collection $members,
@@ -38,7 +42,8 @@ class SectorMembersFullExport extends DefaultValueBinder implements
 
     public function bindValue(Cell $cell, $value): bool
     {
-        if ($cell->getColumn() === self::IBAN_COL && $cell->getRow() > 1) {
+        $isTextCol = $cell->getColumn() === self::IBAN_COL || in_array($cell->getColumn(), self::PHONE_COLS, true);
+        if ($isTextCol && $cell->getRow() > 1) {
             $cell->setValueExplicit((string) $value, DataType::TYPE_STRING);
             return true;
         }
@@ -97,8 +102,8 @@ class SectorMembersFullExport extends DefaultValueBinder implements
             $member->gender ?? '',
             $member->mother_name ?? '',
             $member->national_id ?? '',
-            $member->phone ?? '',
-            $member->phone2 ?? '',
+            PhoneNumber::normalize($member->phone),
+            PhoneNumber::normalize($member->phone2),
             $member->marital_status ?? '',
             $member->dependents_count ?? '',
             $member->current_address ?? '',
@@ -125,6 +130,8 @@ class SectorMembersFullExport extends DefaultValueBinder implements
     {
         return [
             self::IBAN_COL => NumberFormat::FORMAT_TEXT,
+            'G'            => NumberFormat::FORMAT_TEXT,
+            'H'            => NumberFormat::FORMAT_TEXT,
             'P'            => '#,##0',
         ];
     }
@@ -151,6 +158,12 @@ class SectorMembersFullExport extends DefaultValueBinder implements
                 $sheet->setRightToLeft(true);
 
                 if ($lastRow > 1) {
+                    foreach (self::PHONE_COLS as $col) {
+                        for ($r = 2; $r <= $lastRow; $r++) {
+                            $sheet->getCell("{$col}{$r}")->getIgnoredErrors()->setNumberStoredAsText(true);
+                        }
+                    }
+
                     // Center dossier column
                     $sheet->getStyle("A2:A{$lastRow}")
                           ->getAlignment()
