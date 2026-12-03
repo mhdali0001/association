@@ -268,6 +268,7 @@ class SectorController extends Controller
                         ->with([
                             'region', 'verificationStatus', 'finalStatus', 'housingStatus', 'paymentInfo',
                             'fieldVisits' => fn($q) => $q->latest()->with('status'),
+                            'labelVisits.status', // ليبل «لازم زيارة» يُعرض شارةً، وإلا بدا المفلتر به بلا جولة
                         ])
                         ->paginate(50)
                         ->withQueryString();

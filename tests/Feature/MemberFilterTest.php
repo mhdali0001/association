@@ -122,3 +122,24 @@ it('treats «لازم زيارة» as a label: «بدون جولة» includes th
         ->and(exportCount('fv_count=1'))->toBe(2)                                 // زارتها جولة، زيارة وليبل
         ->and(exportCount('fv_count=0'))->toBe(3);
 });
+
+it('narrows «لازم زيارة» by the other visit filters instead of adding every real visit that matches them', function () {
+    Schema::create('field_visit_statuses', function (Blueprint $table) {
+        $table->id();
+        $table->string('name');
+        $table->boolean('is_active')->default(true);
+        $table->timestamps();
+    });
+    Schema::table('field_visits', fn (Blueprint $table) => $table->string('visitor')->nullable());
+    \App\Models\FieldVisitStatus::insert([['id' => 1, 'name' => 'تمت الزيارة'], ['id' => 10, 'name' => 'لازم زيارة']]);
+    FieldVisit::forceCreate(['member_id' => Member::create(['full_name' => 'ليبل هناء'])->id, 'field_visit_status_id' => 10, 'visitor' => 'هناء']);
+    FieldVisit::forceCreate(['member_id' => Member::create(['full_name' => 'ليبل علي'])->id, 'field_visit_status_id' => 10, 'visitor' => 'علي']);
+    FieldVisit::forceCreate(['member_id' => Member::create(['full_name' => 'زارتها هناء'])->id, 'field_visit_status_id' => 1, 'visitor' => 'هناء']);
+    $hana = 'fv_visitors[]=' . urlencode('هناء');
+
+    expect(exportCount("field_visit_status_id[]=10&{$hana}"))->toBe(1)                            // ليبل هناء فقط
+        ->and(exportCount('field_visit_status_id[]=10&fv_visitors[]=' . urlencode('سعيد')))->toBe(0)
+        ->and(exportCount("field_visit_status_id[]=10&field_visit_status_id[]=1&{$hana}"))->toBe(2) // ليبل هناء، زارتها هناء
+        ->and(exportCount($hana))->toBe(1)                                                          // فلتر الجولة وحده: الجولات الحقيقية كما كان
+        ->and(exportCount('field_visit_status_id[]=10'))->toBe(2);
+});

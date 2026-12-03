@@ -1071,6 +1071,9 @@
                     </div>
 
                     {{-- Field visit --}}
+                    @if($member->labelVisits->isNotEmpty())
+                    <div class="flex flex-wrap items-center gap-2 text-xs">@include('members._visit-labels')</div>
+                    @endif
                     @if($latestVisit)
                     <div class="flex flex-wrap items-center gap-2 text-xs">
                         @if($latestVisit->status)
@@ -1285,6 +1288,7 @@
                             @endif
                         </td>
                         <td class="px-4 py-4">
+                            @include('members._visit-labels')
                             @if($latestVisit?->status)
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold text-white"
                                       style="background:{{ $latestVisit->status->color }}">
@@ -1292,7 +1296,7 @@
                                 </span>
                             @elseif($latestVisit)
                                 <span class="text-xs text-gray-400 font-medium">{{ $latestVisit->visit_date?->format('Y/m/d') ?? 'جولة بدون حالة' }}</span>
-                            @else
+                            @elseif($member->labelVisits->isEmpty())
                                 <span class="text-gray-300 text-sm">—</span>
                             @endif
                         </td>

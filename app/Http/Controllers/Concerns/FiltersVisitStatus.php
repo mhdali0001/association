@@ -21,11 +21,14 @@ trait FiltersVisitStatus
         if (in_array('none', $statusIds, true)) {
             $conditions[] = fn ($q) => $q->doesntHave('fieldVisits');
         }
-        if ($visitIds || $hasOtherFvFilters) {
+        // الجولات الحقيقية: بالحالات المختارة منها، أو بفلاتر الجولة وحدها إن لم تُختر أي حالة.
+        // (اختيار «لازم زيارة» وحده مع زائر/مدخل/تاريخ لا يجلب كل من له جولة حقيقية بذلك الفلتر)
+        if ($visitIds || ($hasOtherFvFilters && ! $ids)) {
             $conditions[] = fn ($q) => $q->whereHas('fieldVisits', fn ($v) => $applyFvFilters($v, $visitIds));
         }
+        // الليبلات تُصفّى بفلاتر الجولة نفسها (الزائر، المدخل، التاريخ...) لا بالحالة وحدها
         if ($labels) {
-            $conditions[] = fn ($q) => $q->whereHas('labelVisits', fn ($l) => $l->whereIn('field_visit_status_id', $labels));
+            $conditions[] = fn ($q) => $q->whereHas('labelVisits', fn ($l) => $applyFvFilters($l, $labels));
         }
         if ($conditions) {
             $query->where(function ($q) use ($conditions) {
