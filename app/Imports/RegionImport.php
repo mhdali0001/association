@@ -63,10 +63,10 @@ class RegionImport implements ToCollection, WithHeadingRow, WithChunkReading
                     continue;
                 }
 
-                // Find or create region (case-insensitive, cached)
+                // Find or create region (same name in any spelling, cached)
                 $regionId = $this->resolveRegion($regionName);
 
-                $member->update(['region_id' => $regionId]);
+                $member->update(['region_id' => $regionId]); // القطاع يتبع المنطقة (Member::syncSectorFromRegion)
                 $this->updated[] = "{$member->full_name} ← {$regionName}";
 
             } catch (\Throwable $e) {
@@ -79,14 +79,14 @@ class RegionImport implements ToCollection, WithHeadingRow, WithChunkReading
 
     private function resolveRegion(string $name): int
     {
-        $key = mb_strtolower($name);
+        $key = Region::normalizeName($name);
 
         if (isset($this->regionCache[$key])) {
             return $this->regionCache[$key];
         }
 
-        // Try exact match first, then case-insensitive
-        $region = Region::whereRaw('LOWER(name) = ?', [$key])->first();
+        // «جديدة الخاص» في الملف هي «جديده خاص» الموجودة — لا تُنشأ منطقة مكررة بلا قطاع
+        $region = Region::findSimilar($name);
 
         if (!$region) {
             $region = Region::create(['name' => $name, 'is_active' => true]);

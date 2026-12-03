@@ -33,6 +33,55 @@ class Member extends Model
         'estimated_amount'  => 'decimal:2',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(fn (Member $member) => $member->syncSectorFromRegion());
+    }
+
+    /**
+     * «القطاع يتبع المنطقة»: منطقة مرتبطة بقطاع تحدد قطاع المستفيد دائماً.
+     * منطقة بلا قطاع (أو بلا منطقة) يُختار قطاعها يدوياً؛ ومن انتقل إليها يُفرَّغ قطاعه القديم إلا إن اختير معها قطاع
+     * — كما يفعل نموذج المستفيد في المتصفح. ما يعدّل المناطق باستعلام مباشر يستعمل syncSectorsFromRegions.
+     */
+    public function syncSectorFromRegion(): void
+    {
+        if (! $this->isDirty('region_id') && ! $this->isDirty('sector_id')) {
+            return;
+        }
+
+        $regionSector = $this->region_id ? Region::whereKey($this->region_id)->value('sector_id') : null;
+        if ($regionSector) {
+            $this->sector_id = $regionSector;
+        } elseif ($this->exists && $this->isDirty('region_id') && ! $this->isDirty('sector_id')) {
+            $this->sector_id = null;
+        }
+    }
+
+    /**
+     * يفرض «القطاع يتبع المنطقة» على مستفيدين تغيّرت مناطقهم باستعلام مباشر (لا تمرّ عليه أحداث النموذج):
+     * من منطقته مرتبطة بقطاع يأخذ قطاعها، ومن منطقته بلا قطاع يبقى كما هو.
+     *
+     * @return int عدد من تغيّر قطاعه
+     */
+    public static function syncSectorsFromRegions(array $memberIds): int
+    {
+        $changed = 0;
+        foreach (array_chunk(array_values(array_unique($memberIds)), 1000) as $chunk) {
+            $rows = static::query()
+                ->join('regions', 'regions.id', '=', 'members.region_id')
+                ->whereIn('members.id', $chunk)
+                ->whereNotNull('regions.sector_id')
+                ->where(fn ($q) => $q->whereNull('members.sector_id')->orWhereColumn('members.sector_id', '!=', 'regions.sector_id'))
+                ->get(['members.id', 'regions.sector_id as region_sector_id']);
+
+            foreach ($rows->groupBy('region_sector_id') as $sectorId => $group) {
+                $changed += static::whereIn('id', $group->pluck('id'))->update(['sector_id' => $sectorId]);
+            }
+        }
+
+        return $changed;
+    }
+
     public function region()
     {
         return $this->belongsTo(Region::class);

@@ -70,7 +70,7 @@
 
     {{-- Current regions display — clickable filter chips --}}
     <div class="p-4">
-        @if($sectorRegions->isEmpty())
+        @if($filterRegions->isEmpty())
             <p class="text-sm text-gray-400 text-center py-3">لا توجد مناطق مرتبطة بهذا القطاع حتى الآن.</p>
         @else
             @php
@@ -85,9 +85,10 @@
                     الكل
                 </a>
 
-                @foreach($sectorRegions as $region)
+                @foreach($filterRegions as $region)
                     @php
                         $isActive = in_array($region->id, $regionIds);
+                        $isLinked = $region->sector_id == $sector->id;
                         $newRegionIds = $isActive
                             ? array_values(array_filter($regionIds, fn($id) => $id != $region->id))
                             : array_merge($regionIds, [$region->id]);
@@ -96,7 +97,8 @@
                             : $baseQuery;
                     @endphp
                     <a href="{{ route('sectors.show', $sector) }}{{ $filterQuery ? '?' . http_build_query($filterQuery) : '' }}"
-                       class="inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-full border transition-colors
+                       @unless($isLinked) title="منطقة غير مرتبطة بالقطاع — فيها مستفيدون اختير لهم هذا القطاع يدوياً" @endunless
+                       class="inline-flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-full border transition-colors {{ $isLinked ? '' : 'border-dashed' }}
                               {{ $isActive
                                   ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
                                   : 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100 hover:border-violet-400' }}">
@@ -111,8 +113,15 @@
 
     {{-- Edit panel --}}
     <div id="regions-panel" class="hidden border-t border-violet-100">
-        <form method="POST" action="{{ route('sectors.update-regions', $sector) }}" id="regions-form">
+        <form method="POST" action="{{ route('sectors.update-regions', $sector) }}" id="regions-form" onsubmit="return prepareRegionForm()">
             @csrf
+            <style>
+                #assigned-list .icon-add, #available-free .icon-remove, #available-other .icon-remove { display: none; }
+                #assigned-list .region-btn { color: #f87171; }
+                #assigned-list .region-btn:hover { color: #dc2626; }
+                #available-free .region-btn, #available-other .region-btn { color: #8b5cf6; }
+                #available-free .region-btn:hover, #available-other .region-btn:hover { color: #6d28d9; }
+            </style>
             <div class="p-5">
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
 
@@ -125,47 +134,39 @@
                         </div>
                         <div id="assigned-list" class="space-y-1.5 min-h-16 p-3 rounded-xl border-2 border-dashed border-violet-200 bg-violet-50/30">
                             @foreach($sectorRegions as $region)
-                            <div class="assigned-region flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-violet-100 shadow-sm"
-                                 data-id="{{ $region->id }}" data-name="{{ $region->name }}">
-                                <span class="text-sm font-medium text-gray-700">{{ $region->name }}</span>
-                                <button type="button" onclick="moveToAvailable({{ $region->id }}, '{{ $region->name }}')"
-                                        class="text-red-400 hover:text-red-600 transition-colors p-1 rounded">
-                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
-                                    </svg>
-                                </button>
-                            </div>
+                                @include('sectors._region-item', ['region' => $region, 'original' => true, 'otherSector' => null])
                             @endforeach
                         </div>
+                        <p class="text-xs text-gray-400 mt-2">مستفيدو كل منطقة يتبعون قطاعها: إضافة منطقة تنقل مستفيديها إلى هذا القطاع، وإزالتها تجعلهم بلا قطاع.</p>
                     </div>
 
                     {{-- Available regions --}}
                     <div>
                         <div class="flex items-center justify-between mb-3">
-                            <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">مناطق غير مرتبطة</p>
-                            <button type="button" onclick="addAllRegions()"
-                                    class="text-xs text-violet-600 hover:text-violet-800 transition-colors">إضافة الكل</button>
+                            <p class="text-xs font-bold text-gray-500 uppercase tracking-wider">مناطق أخرى</p>
+                            <button type="button" onclick="addAllRegions()" title="يضيف المناطق غير المرتبطة بأي قطاع الظاهرة في البحث"
+                                    class="text-xs text-violet-600 hover:text-violet-800 transition-colors">إضافة كل غير المرتبطة</button>
                         </div>
                         <div class="mb-2">
                             <input type="text" id="region-search" placeholder="بحث عن منطقة…" oninput="filterAvailable(this.value)"
+                                   onkeydown="if (event.key === 'Enter') event.preventDefault()"
                                    class="w-full text-sm border border-gray-200 rounded-xl px-3 py-2 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-300">
                         </div>
-                        <div id="available-list" class="space-y-1.5 max-h-64 overflow-y-auto p-3 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/30">
-                            @foreach($availableRegions as $region)
-                            <div class="available-region flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-gray-100 shadow-sm"
-                                 data-id="{{ $region->id }}" data-name="{{ $region->name }}">
-                                <span class="text-sm font-medium text-gray-600">{{ $region->name }}</span>
-                                <button type="button" onclick="moveToAssigned({{ $region->id }}, '{{ $region->name }}')"
-                                        class="text-violet-500 hover:text-violet-700 transition-colors p-1 rounded">
-                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-                                    </svg>
-                                </button>
+                        <div class="max-h-64 overflow-y-auto p-3 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50/30">
+                            <p class="text-[11px] font-bold text-gray-400 mb-1.5">غير مرتبطة بأي قطاع</p>
+                            <div id="available-free" class="space-y-1.5">
+                                @foreach($availableRegions->whereNull('sector_id') as $region)
+                                    @include('sectors._region-item', ['region' => $region, 'original' => false, 'otherSector' => null])
+                                @endforeach
                             </div>
-                            @endforeach
-                            @if($availableRegions->isEmpty())
-                            <p id="no-available" class="text-center text-xs text-gray-400 py-4">جميع المناطق مرتبطة بقطاعات</p>
-                            @endif
+                            <p id="no-free" class="text-center text-xs text-gray-400 py-2 {{ $availableRegions->whereNull('sector_id')->isEmpty() ? '' : 'hidden' }}">لا توجد مناطق غير مرتبطة</p>
+
+                            <p class="text-[11px] font-bold text-amber-600 mt-3 mb-1.5">في قطاعات أخرى — إضافتها تنقلها إلى هذا القطاع</p>
+                            <div id="available-other" class="space-y-1.5">
+                                @foreach($availableRegions->whereNotNull('sector_id') as $region)
+                                    @include('sectors._region-item', ['region' => $region, 'original' => false, 'otherSector' => $region->sector?->name])
+                                @endforeach
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -174,7 +175,7 @@
                 <div id="region-inputs"></div>
 
                 <div class="flex gap-3 mt-4 pt-4 border-t border-violet-100">
-                    <button type="submit" onclick="return prepareRegionForm()"
+                    <button type="submit"
                             class="flex-1 bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold py-2.5 rounded-xl transition-colors">
                         حفظ المناطق
                     </button>
@@ -225,6 +226,7 @@
                 </div>
             </div>
             <p id="bulk-hint" class="mt-2 text-xs text-gray-400">حدد مستفيدين من القائمة أدناه ثم اختر القطاع المراد النقل إليه.</p>
+            <p class="mt-1 text-xs text-amber-600">القطاع يتبع المنطقة: هذا النقل يشمل فقط من منطقته غير مرتبطة بقطاع — ولنقل الباقين انقل منطقتهم من «تعديل المناطق».</p>
         </form>
     </div>
 </div>
@@ -506,7 +508,7 @@
                     <span class="inline-block w-2 h-2 rounded-full flex-shrink-0 bg-gray-300"></span>
                     بدون
                 </label>
-                @forelse($sectorRegions as $reg)
+                @forelse($filterRegions as $reg)
                     <label class="ms-option flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 cursor-pointer text-base text-gray-700">
                         <input type="checkbox" name="region_id[]" value="{{ $reg->id }}" {{ in_array($reg->id, $regionIds) ? 'checked' : '' }} class="ms-check rounded border-gray-300 text-indigo-600 focus:ring-indigo-400">
                         <svg class="w-3.5 h-3.5 text-violet-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -1351,74 +1353,67 @@ function toggleRegionsPanel() {
     }
 }
 
-function moveToAssigned(id, name) {
-    // Remove from available
-    const avail = document.querySelector(`#available-list .available-region[data-id="${id}"]`);
-    if (avail) avail.remove();
-
-    // Add to assigned
-    const div = document.createElement('div');
-    div.className = 'assigned-region flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-violet-100 shadow-sm';
-    div.dataset.id   = id;
-    div.dataset.name = name;
-    div.innerHTML = `
-        <span class="text-sm font-medium text-gray-700">${name}</span>
-        <button type="button" onclick="moveToAvailable(${id}, '${name}')"
-                class="text-red-400 hover:text-red-600 transition-colors p-1 rounded">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
-            </svg>
-        </button>`;
-    document.getElementById('assigned-list').appendChild(div);
+function regionLists() {
+    return {
+        assigned: document.getElementById('assigned-list'),
+        free:     document.getElementById('available-free'),
+        other:    document.getElementById('available-other'),
+    };
 }
 
-function moveToAvailable(id, name) {
-    // Remove from assigned
-    const assigned = document.querySelector(`#assigned-list .assigned-region[data-id="${id}"]`);
-    if (assigned) assigned.remove();
+// تنقل المنطقة بين «مناطق هذا القطاع» و«مناطق أخرى» — المنطقة التي كانت في هذا القطاع ترجع إلى غير المرتبطة
+function toggleRegion(btn) {
+    const item  = btn.closest('.region-item');
+    const lists = regionLists();
+    if (item.parentElement === lists.assigned) {
+        (item.dataset.sector ? lists.other : lists.free).appendChild(item);
+    } else {
+        lists.assigned.appendChild(item);
+        item.style.display = '';
+    }
+    updateRegionEmpty();
+}
 
-    // Add to available
-    const noMsg = document.getElementById('no-available');
-    if (noMsg) noMsg.remove();
-
-    const div = document.createElement('div');
-    div.className = 'available-region flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-gray-100 shadow-sm';
-    div.dataset.id   = id;
-    div.dataset.name = name;
-    div.innerHTML = `
-        <span class="text-sm font-medium text-gray-600">${name}</span>
-        <button type="button" onclick="moveToAssigned(${id}, '${name}')"
-                class="text-violet-500 hover:text-violet-700 transition-colors p-1 rounded">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-            </svg>
-        </button>`;
-    document.getElementById('available-list').appendChild(div);
+function updateRegionEmpty() {
+    document.getElementById('no-free').classList.toggle('hidden', regionLists().free.children.length > 0);
 }
 
 function addAllRegions() {
-    document.querySelectorAll('#available-list .available-region').forEach(el => {
-        moveToAssigned(el.dataset.id, el.dataset.name);
-    });
+    // غير المرتبطة فقط (الظاهرة في البحث) — مناطق القطاعات الأخرى تُضاف واحدة واحدة
+    [...regionLists().free.querySelectorAll('.region-item')]
+        .filter(el => el.style.display !== 'none')
+        .forEach(el => toggleRegion(el.querySelector('.region-btn')));
 }
 
 function removeAllRegions() {
-    document.querySelectorAll('#assigned-list .assigned-region').forEach(el => {
-        moveToAvailable(el.dataset.id, el.dataset.name);
-    });
+    [...regionLists().assigned.querySelectorAll('.region-item')]
+        .forEach(el => toggleRegion(el.querySelector('.region-btn')));
 }
 
 function filterAvailable(q) {
     const term = q.trim().toLowerCase();
-    document.querySelectorAll('#available-list .available-region').forEach(el => {
+    const lists = regionLists();
+    [lists.free, lists.other].forEach(list => list.querySelectorAll('.region-item').forEach(el => {
         el.style.display = el.dataset.name.toLowerCase().includes(term) ? '' : 'none';
-    });
+    }));
 }
 
 function prepareRegionForm() {
+    const lists     = regionLists();
+    const assigned  = [...lists.assigned.querySelectorAll('.region-item')];
+    const movedIn   = assigned.filter(el => el.dataset.sector);
+    const removed   = [...document.querySelectorAll('#available-free .region-item, #available-other .region-item')]
+                        .filter(el => el.dataset.original === '1');
+    const names     = els => els.map(el => el.dataset.name).join('، ');
+
+    const notes = [];
+    if (movedIn.length) notes.push(`ستُنقل ${movedIn.length} منطقة من قطاعات أخرى إلى هذا القطاع مع مستفيديها: ${names(movedIn)}`);
+    if (removed.length) notes.push(`ستُزال ${removed.length} منطقة من هذا القطاع ويصبح مستفيدوها بلا قطاع: ${names(removed)}`);
+    if (notes.length && !confirm(notes.join('\n\n') + '\n\nمتابعة؟')) return false;
+
     const container = document.getElementById('region-inputs');
-    container.innerHTML = '';
-    document.querySelectorAll('#assigned-list .assigned-region').forEach(el => {
+    container.replaceChildren();
+    assigned.forEach(el => {
         const inp = document.createElement('input');
         inp.type  = 'hidden';
         inp.name  = 'region_ids[]';

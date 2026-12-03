@@ -296,6 +296,12 @@
                 <div class="px-5 py-3.5 hover:bg-gray-50/50 transition-colors">
                     <div class="flex items-center justify-between gap-2 mb-0.5">
                         <p class="text-xs text-gray-400 font-medium">القطاع</p>
+                        @php
+                            // القطاع يتبع المنطقة: يُعدَّل يدوياً فقط لمن منطقته غير مرتبطة بقطاع (وللمسؤول وحده)
+                            $sectorFromRegion = $member->region?->sector_id;
+                            $canEditSector    = auth()->user()?->role === 'admin' && ! $sectorFromRegion;
+                        @endphp
+                        @if($canEditSector)
                         <button type="button" onclick="toggleSectorEdit()"
                                 class="text-xs text-indigo-500 hover:text-indigo-700 flex items-center gap-1 transition-colors">
                             <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -303,10 +309,14 @@
                             </svg>
                             تعديل
                         </button>
+                        @elseif($sectorFromRegion)
+                        <span class="text-xs text-gray-400" title="لتغييره غيّر المنطقة، أو انقل المنطقة إلى قطاع آخر من صفحة القطاعات">يتبع المنطقة</span>
+                        @endif
                     </div>
                     <p id="sector-display" class="text-sm font-semibold {{ $member->sector ? 'text-gray-800' : 'text-gray-300' }}">
                         {{ $member->sector?->name ?? '—' }}
                     </p>
+                    @if($canEditSector)
                     <form id="sector-form" class="hidden mt-2"
                           method="POST" action="{{ route('members.sector.update', $member) }}">
                         @csrf @method('PATCH')
@@ -346,7 +356,7 @@
                                     <button type="button"
                                             data-id="{{ $sec->id }}"
                                             data-name="{{ $sec->name }}"
-                                            onmousedown="selectSector('{{ $sec->id }}', '{{ $sec->name }}')"
+                                            onmousedown="selectSector(@js((string) $sec->id), @js($sec->name))"
                                             class="sector-opt w-full text-right px-4 py-2 text-sm font-medium text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors {{ $member->sector_id == $sec->id ? 'bg-indigo-50 text-indigo-700 font-bold' : '' }}">
                                         {{ $sec->name }}
                                     </button>
@@ -366,6 +376,7 @@
                             </button>
                         </div>
                     </form>
+                    @endif
                 </div>
             </div>
         </div>

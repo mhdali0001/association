@@ -321,11 +321,12 @@
             <input type="hidden" name="sector_id" id="sector_id_select" value="{{ $selSectorId ?: '' }}">
 
             @if($isAdmin)
-                {{-- Admin: full editable dropdown + add button --}}
+                {{-- Admin: editable dropdown + add button — locked while the region has a sector (القطاع يتبع المنطقة) --}}
+                @php $sectorLocked = (bool) $selRegion?->sector_id; @endphp
                 <div class="flex gap-2">
                 <div class="relative flex-1" id="form-sector-dropdown">
-                    <button type="button" onclick="toggleFormSectorDropdown(event)"
-                            class="w-full flex items-center justify-between gap-2 border border-gray-200 rounded-xl px-4 py-2.5 text-sm bg-gray-50 hover:border-indigo-400 focus:outline-none transition text-right">
+                    <button type="button" onclick="toggleFormSectorDropdown(event)" id="form-sector-toggle" @disabled($sectorLocked)
+                            class="w-full flex items-center justify-between gap-2 border border-gray-200 rounded-xl px-4 py-2.5 text-sm bg-gray-50 hover:border-indigo-400 focus:outline-none transition text-right disabled:opacity-60 disabled:cursor-not-allowed">
                         <span id="form-sector-label" class="truncate {{ $selSectorName ? 'text-gray-800' : 'text-gray-400' }}">
                             {{ $selSectorName ?: '— غير محدد —' }}
                         </span>
@@ -367,6 +368,9 @@
                     </svg>
                 </button>
                 </div>
+                <p id="form-sector-lock-hint" class="text-xs text-gray-400 mt-1 {{ $sectorLocked ? '' : 'hidden' }}">
+                    يتبع قطاع المنطقة — لتغييره اختر منطقة أخرى، أو انقل المنطقة إلى قطاع آخر من صفحة القطاعات.
+                </p>
                 {{-- Inline add sector --}}
                 <div id="add-sector-panel" class="hidden mt-2 flex gap-2 items-center">
                     <input type="text" id="new-sector-input" placeholder="اسم القطاع الجديد..."
@@ -916,6 +920,12 @@ function selectFormRegion(id, name, sectorId, sectorName) {
 
     // Auto-select sector based on region (always update, clearing if no sector)
     selectFormSector(sectorId ? String(sectorId) : '', sectorName || '');
+    // القطاع يتبع المنطقة: منطقة مرتبطة بقطاع تقفل اختيار القطاع (كما يفرضه الخادم)
+    const sectorToggle = document.getElementById('form-sector-toggle');
+    if (sectorToggle) {
+        sectorToggle.disabled = !!sectorId;
+        document.getElementById('form-sector-lock-hint')?.classList.toggle('hidden', !sectorId);
+    }
 }
 
 function filterFormRegions(q) {

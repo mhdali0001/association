@@ -17,6 +17,28 @@
 
 <style>
 #action-bar { box-shadow: 0 -4px 24px rgba(0,0,0,0.08); }
+/* الموبايل: الشريط السفلي في ثلاثة أسطر قصيرة بدل خمسة، فلا يغطي ثلث الشاشة */
+@media (max-width: 639px) {
+    #action-bar { padding: .55rem .75rem; }
+    #action-bar > div { gap: .5rem .6rem; }
+    #action-bar .ab-icon, #action-bar .ab-reason-label { display: none; }
+    #action-bar .ab-mode label { padding: .35rem .65rem; }
+    #action-bar .ab-points input { width: 4.25rem; padding-top: .4rem; padding-bottom: .4rem; }
+    #action-bar .ab-reason { min-width: 0; max-width: none; flex: 1 1 8rem; }
+    #action-bar .ab-reason input { min-width: 0; padding-top: .45rem; padding-bottom: .45rem; }
+    #action-bar .ab-buttons { flex: 1 1 100%; flex-wrap: nowrap; }
+    #action-bar .ab-buttons button { flex: 1 1 0; justify-content: center; padding: .55rem .5rem; white-space: nowrap; }
+}
+/* حتى 1024px يظهر شريط التنقل السفلي (64px) فوق الشريط ويغطي أزراره: نرفع الشريط فوقه */
+@media (max-width: 1024px) {
+    #action-bar { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+    #ba-table { margin-bottom: 10rem; } /* آخر صف والترقيم لا يختفيان خلف الشريطين */
+}
+#bulk-form.is-submitting .ab-buttons button { opacity: .7; cursor: wait; }
+/* خيارات القوائم الطويلة (المناطق، العناوين، ...) بشكلها المعتاد لكن بعلامات أقصر — مئات الخيارات في كل صفحة */
+.ms-opt { display: flex; align-items: center; gap: .625rem; padding: .625rem .75rem; cursor: pointer; font-size: var(--text-base, 1rem); line-height: 1.5; color: var(--color-gray-700, #364153); }
+.ms-opt:hover { background: var(--color-gray-50, #f9fafb); }
+.ms-pin { width: .875rem; height: .875rem; flex-shrink: 0; background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' stroke='%238e51ff' stroke-width='2' viewBox='0 0 24 24'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z M15 11a3 3 0 11-6 0 3 3 0 016 0z'/%3E%3C/svg%3E"); }
 </style>
 
 {{-- Hero --}}
@@ -29,7 +51,7 @@
     <div class="relative flex items-start justify-between gap-4 flex-wrap">
         <div>
             <h1 class="text-2xl font-black text-white">إضافة وانقاص النقاط</h1>
-            <p class="text-purple-100 text-sm mt-0.5">إضافة وانقاص جماعي لنقاط المستفيدين مع تحديث المبلغ المقدر تلقائياً</p>
+            <p class="text-purple-100 text-sm mt-0.5">إضافة وانقاص جماعي لنقاط المستفيدين فوق نقاطهم الحالية، ويتغير المبلغ المقدر 500 ل.س لكل نقطة</p>
         </div>
         <div class="flex gap-3 flex-wrap">
             <div class="bg-white/15 border border-white/25 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
@@ -46,7 +68,7 @@
             </div>
             <div class="bg-white/15 border border-white/25 rounded-xl px-4 py-2.5 text-center min-w-[90px]">
                 <p class="text-white font-black text-2xl leading-none">{{ $fmt($withFinalAmount) }}</p>
-                <p class="text-purple-200 text-xs mt-0.5">لديهم نهائي</p>
+                <p class="text-purple-200 text-xs mt-0.5">لديهم مبلغ نهائي</p>
             </div>
             <div class="bg-white/15 border border-white/25 rounded-xl px-4 py-2.5 text-center min-w-[140px]">
                 <p class="text-white font-black text-xl leading-none">{{ $fmt($totalFinalAmount) }}</p>
@@ -103,7 +125,7 @@
                 </svg>
             </button>
             <span class="text-sm text-gray-500 shrink-0 hidden sm:block">
-                <span class="text-xs text-gray-400">الفلاتر تؤثر على "تطبيق على الكل"</span>
+                <span class="text-xs text-gray-400">الفلاتر تحدد من يشملهم زر «الكل» و«تحديد الجميع»</span>
             </span>
         </div>
 
@@ -332,21 +354,13 @@
                         <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
-                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden" style="max-height:260px">
+                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden">
                     <div class="p-2 border-b border-gray-100 sticky top-0 bg-white">
                         <input type="text" class="ms-search w-full text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-400" placeholder="بحث في المناطق...">
                     </div>
                     <div class="overflow-y-auto" style="max-height:200px">
                     @forelse($regionList as $reg)
-                        <label class="ms-option flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 cursor-pointer text-base text-gray-700">
-                            <input type="checkbox" name="region_id[]" value="{{ $reg->id }}"
-                                   {{ in_array($reg->id, $regionIds) ? 'checked' : '' }}
-                                   class="ms-check rounded border-gray-300 text-violet-600 focus:ring-violet-400">
-                            <svg class="w-3.5 h-3.5 text-violet-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
-                            </svg>
-                            {{ $reg->name }}
-                        </label>
+                        <label class="ms-option ms-opt"><input type="checkbox" name="region_id[]" value="{{ $reg->id }}" class="ms-check" @checked(in_array($reg->id, $regionIds))><i class="ms-pin"></i>{{ $reg->name }}</label>
                     @empty
                         <p class="px-3 py-2 text-sm text-gray-400">لا توجد مناطق</p>
                     @endforelse
@@ -397,12 +411,7 @@
                 </button>
                 <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg py-1 max-h-56 overflow-y-auto">
                     @forelse($secondPersonList as $sp)
-                        <label class="flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 cursor-pointer text-base text-gray-700">
-                            <input type="checkbox" name="second_person[]" value="{{ $sp }}"
-                                   {{ in_array($sp, $secondPersons) ? 'checked' : '' }}
-                                   class="ms-check rounded border-gray-300 text-violet-600 focus:ring-violet-400">
-                            {{ $sp }}
-                        </label>
+                        <label class="ms-opt"><input type="checkbox" name="second_person[]" value="{{ $sp }}" class="ms-check" @checked(in_array($sp, $secondPersons))>{{ $sp }}</label>
                     @empty
                         <p class="px-3 py-2 text-xs text-gray-400">لا يوجد أفراد ثانيون</p>
                     @endforelse
@@ -420,18 +429,13 @@
                         <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
-                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden" style="max-height:260px">
+                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden">
                     <div class="p-2 border-b border-gray-100 sticky top-0 bg-white">
                         <input type="text" class="ms-search w-full text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-400" placeholder="بحث في الأوصاف...">
                     </div>
                     <div class="overflow-y-auto" style="max-height:200px">
                     @forelse($specialDescriptionList as $sd)
-                        <label class="ms-option flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 cursor-pointer text-base text-gray-700">
-                            <input type="checkbox" name="special_cases_description[]" value="{{ $sd }}"
-                                   {{ in_array($sd, $specialDescriptions) ? 'checked' : '' }}
-                                   class="ms-check rounded border-gray-300 text-violet-600 focus:ring-violet-400">
-                            <span class="truncate">{{ $sd }}</span>
-                        </label>
+                        <label class="ms-option ms-opt"><input type="checkbox" name="special_cases_description[]" value="{{ $sd }}" class="ms-check" @checked(in_array($sd, $specialDescriptions))><span class="truncate">{{ $sd }}</span></label>
                     @empty
                         <p class="px-3 py-2 text-xs text-gray-400">لا توجد حالات خاصة مسجلة</p>
                     @endforelse
@@ -450,18 +454,13 @@
                         <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
                     </svg>
                 </button>
-                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden" style="max-height:260px">
+                <div class="ms-panel hidden absolute z-30 top-full mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden">
                     <div class="p-2 border-b border-gray-100 sticky top-0 bg-white">
                         <input type="text" class="ms-search w-full text-sm border border-gray-200 rounded-lg px-2.5 py-1.5 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-violet-400" placeholder="بحث في العناوين...">
                     </div>
                     <div class="overflow-y-auto" style="max-height:200px">
                     @forelse($addressList as $addr)
-                        <label class="ms-option flex items-center gap-2.5 px-3 py-2.5 hover:bg-gray-50 cursor-pointer text-base text-gray-700">
-                            <input type="checkbox" name="current_address[]" value="{{ $addr }}"
-                                   {{ in_array($addr, $addresses) ? 'checked' : '' }}
-                                   class="ms-check rounded border-gray-300 text-violet-600 focus:ring-violet-400">
-                            <span class="truncate">{{ $addr }}</span>
-                        </label>
+                        <label class="ms-option ms-opt"><input type="checkbox" name="current_address[]" value="{{ $addr }}" class="ms-check" @checked(in_array($addr, $addresses))><span class="truncate">{{ $addr }}</span></label>
                     @empty
                         <p class="px-3 py-2 text-xs text-gray-400">لا توجد مناطق مسجلة</p>
                     @endforelse
@@ -793,7 +792,7 @@
     @csrf
 
     {{-- Table --}}
-    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-32">
+    <div id="ba-table" class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-32">
 
         {{-- Table header bar --}}
         <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-gray-100 bg-gradient-to-l from-violet-50 to-white">
@@ -917,7 +916,7 @@
 
             {{-- Selection info --}}
             <div class="flex items-center gap-2 shrink-0">
-                <div class="w-8 h-8 bg-violet-100 rounded-lg flex items-center justify-center">
+                <div class="ab-icon w-8 h-8 bg-violet-100 rounded-lg flex items-center justify-center">
                     <svg class="w-4 h-4 text-violet-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
                     </svg>
@@ -934,7 +933,7 @@
             <div class="h-8 w-px bg-gray-200 hidden sm:block shrink-0"></div>
 
             {{-- Mode toggle --}}
-            <div class="flex items-center gap-1 bg-gray-100 rounded-xl p-1 shrink-0">
+            <div class="ab-mode flex items-center gap-1 bg-gray-100 rounded-xl p-1 shrink-0">
                 <label class="flex items-center gap-1.5 px-3 py-2 rounded-lg cursor-pointer transition-all has-[:checked]:bg-white has-[:checked]:shadow-sm has-[:checked]:text-red-700 text-gray-500 text-sm font-semibold">
                     <input type="radio" name="ba_mode" value="deduct" checked class="hidden" onchange="toggleBaMode()">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4"/></svg>
@@ -950,9 +949,9 @@
             <div class="h-8 w-px bg-gray-200 hidden sm:block shrink-0"></div>
 
             {{-- Points input (shared) --}}
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="ab-points flex items-center gap-2 shrink-0">
                 <label id="points-label" class="text-sm font-bold text-red-600 shrink-0">انقاص نقاط</label>
-                <input type="number" id="points-input" min="0" step="1" placeholder="0" value="0"
+                <input type="number" id="points-input" min="1" max="1000" step="1" placeholder="0" value="" inputmode="numeric"
                        class="w-24 border-2 border-red-200 rounded-xl px-3 py-2.5 text-base font-bold text-red-700
                               focus:outline-none focus:ring-2 focus:ring-red-400 focus:border-red-400 transition text-center"
                        oninput="syncPointsInput()">
@@ -965,13 +964,13 @@
             <div class="h-8 w-px bg-gray-200 hidden sm:block shrink-0"></div>
 
             {{-- Reason --}}
-            <div class="flex items-center gap-2 flex-1 min-w-[200px] max-w-sm">
-                <label id="reason-label" class="text-sm font-bold text-gray-600 shrink-0">السبب</label>
-                <input type="text" name="score_deduction_reason" id="deduction-reason-input"
+            <div class="ab-reason flex items-center gap-2 flex-1 min-w-[200px] max-w-sm">
+                <label id="reason-label" class="ab-reason-label text-sm font-bold text-gray-600 shrink-0">السبب</label>
+                <input type="text" name="score_deduction_reason" id="deduction-reason-input" maxlength="255"
                        placeholder="سبب الانقاص (اختياري)"
                        class="flex-1 border-2 border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700
                               focus:outline-none focus:ring-2 focus:ring-violet-400 focus:border-violet-400 transition">
-                <input type="text" name="score_addition_reason" id="addition-reason-input"
+                <input type="text" name="score_addition_reason" id="addition-reason-input" maxlength="255"
                        placeholder="سبب الإضافة (اختياري)"
                        class="hidden flex-1 border-2 border-gray-200 rounded-xl px-3 py-2.5 text-sm text-gray-700
                               focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400 transition">
@@ -980,7 +979,7 @@
             <div class="h-8 w-px bg-gray-200 hidden sm:block shrink-0"></div>
 
             {{-- Action Buttons --}}
-            <div class="flex gap-2 flex-wrap">
+            <div class="ab-buttons flex gap-2 flex-wrap">
                 <button type="submit" name="apply_to" value="selected"
                         id="apply-selected-btn"
                         onclick="return confirmApply('selected')"
@@ -1124,8 +1123,9 @@ document.addEventListener('DOMContentLoaded', function () {
         });
 
         var allOptions = panel.querySelectorAll('.ms-option');
-        var searchInput = null;
-        if (allOptions.length >= 4) {
+        // بعض القوائم (المناطق، الأوصاف، العناوين) فيها مربع بحث جاهز: نشغّله بدل إضافة مربع ثانٍ
+        var searchInput = panel.querySelector('.ms-search');
+        if (!searchInput && allOptions.length >= 4) {
             var stickyHeader = document.createElement('div');
             stickyHeader.className = 'sticky top-0 bg-white z-10 px-2 pt-2 pb-1 border-b border-gray-100';
             searchInput = document.createElement('input');
@@ -1135,6 +1135,8 @@ document.addEventListener('DOMContentLoaded', function () {
             searchInput.setAttribute('dir', 'rtl');
             stickyHeader.appendChild(searchInput);
             panel.insertBefore(stickyHeader, panel.firstChild);
+        }
+        if (searchInput) {
             searchInput.addEventListener('input', function () {
                 var q = searchInput.value.trim().toLowerCase();
                 panel.querySelectorAll('.ms-option').forEach(function (opt) {
@@ -1302,7 +1304,12 @@ document.querySelectorAll('.member-cb').forEach(function(cb) {
 
 // ── Confirm before apply ───────────────────────────────────────────────
 
+var lastApplyBtn = null;
+
 function confirmApply(type) {
+    lastApplyBtn = document.getElementById(type === 'selected' ? 'apply-selected-btn' : 'apply-filtered-btn');
+    if (document.getElementById('bulk-form').classList.contains('is-submitting')) return false;
+
     syncPointsInput();
     var isAdd  = document.querySelector('input[name="ba_mode"]:checked').value === 'add';
     var points = parseInt(document.getElementById(isAdd ? 'addition-input' : 'deduction-input').value, 10) || 0;
@@ -1310,16 +1317,52 @@ function confirmApply(type) {
         alert(isAdd ? 'يرجى إدخال عدد النقاط المراد إضافتها.' : 'يرجى إدخال عدد النقاط المراد انقاصها.');
         return false;
     }
+    if (points > 1000) {
+        alert('عدد النقاط كبير جداً (الحد 1000).');
+        return false;
+    }
 
     var reasonEl = document.getElementById(isAdd ? 'addition-reason-input' : 'deduction-reason-input');
     var reason   = reasonEl ? reasonEl.value.trim() : '';
     var all      = type === 'filtered' || allFiltered;
+    var money    = (points * 500).toLocaleString('en-US');
     var msg      = 'هل أنت متأكد؟\n\n' + (isAdd ? 'الإضافة: ' : 'الانقاص: ') + points + ' نقطة'
+                 + (isAdd ? ' تُضاف إلى نقاط كل عضو الحالية' : ' تُنقص من نقاط كل عضو الحالية')
+                 + '\nالمبلغ المقدر: ' + (isAdd ? '+' : '−') + money + ' ل.س لكل عضو'
                  + '\nعدد الأعضاء: ' + (all ? FILTERED_FMT + ' (كل المطابقين للفلتر في كل الصفحات)' : selectedCount);
     if (reason) msg += '\nالسبب: ' + reason;
 
     return confirm(msg);
 }
+
+// ── منع التطبيق مرتين ─────────────────────────────────────────────────
+// بعد التأكيد تُقفل الأزرار حتى يعود الرد، فالضغطة الثانية لا ترسل طلباً آخر.
+// الزر المعطَّل لا يُرسل قيمته، فتُنسخ apply_to في حقل مخفي قبل الإقفال.
+document.getElementById('bulk-form').addEventListener('submit', function (e) {
+    if (this.classList.contains('is-submitting')) { e.preventDefault(); return; }
+    var btn = e.submitter || lastApplyBtn;
+    this.classList.add('is-submitting');
+    if (btn && btn.name) {
+        var h = document.createElement('input');
+        h.type = 'hidden'; h.name = btn.name; h.value = btn.value; h.className = 'ab-submitted';
+        this.appendChild(h);
+        var lbl = btn.querySelector('[id$="-label"]');
+        if (lbl) lbl.textContent = 'جاري التطبيق…';
+    }
+    document.getElementById('apply-selected-btn').disabled = true;
+    document.getElementById('apply-filtered-btn').disabled = true;
+});
+
+// الرجوع للصفحة بزر «رجوع» في المتصفح يعيدها كما كانت (أزرار مفعّلة)
+window.addEventListener('pageshow', function (e) {
+    if (!e.persisted) return;
+    var form = document.getElementById('bulk-form');
+    form.classList.remove('is-submitting');
+    form.querySelectorAll('.ab-submitted').forEach(function (h) { h.remove(); });
+    document.getElementById('apply-filtered-btn').disabled = false;
+    toggleBaMode();
+    updateUI();
+});
 
 // init
 updateUI();

@@ -109,6 +109,10 @@ class BulkRevertService
                 foreach ($groups as $values => $ids) {
                     Member::whereIn('id', $ids)->update(json_decode($values, true));
                 }
+                // القطاع يتبع المنطقة: من أُعيدت منطقته يأخذ قطاعها (العمليات القديمة حفظت المنطقة وحدها)
+                if ($groups && in_array('region_id', $columns, true)) {
+                    Member::syncSectorsFromRegions(array_merge(...array_values($groups)));
+                }
                 self::markReverted($done, $stamp);
             });
 

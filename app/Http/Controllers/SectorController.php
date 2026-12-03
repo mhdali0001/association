@@ -12,7 +12,6 @@ use App\Models\HousingStatus;
 use App\Models\MaritalStatus;
 use App\Models\Member;
 use App\Models\PaymentInfo;
-use App\Models\PendingChange;
 use App\Models\Region;
 use App\Models\Sector;
 use App\Models\User;
@@ -21,6 +20,7 @@ use App\Exports\MembersExport;
 use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Facades\Excel;
 
 class SectorController extends Controller
@@ -53,25 +53,12 @@ class SectorController extends Controller
 
     public function quickStore(Request $request)
     {
+        // القطاعات يديرها المسؤول وحده (كباقي هذه الصفحة) — طلبات الموافقة لا تدعم القطاعات
+        $this->adminOnly();
+
         $data = $request->validate([
             'name' => 'required|string|max:100|unique:sectors,name',
         ]);
-
-        if (!$this->isAdmin()) {
-            PendingChange::create([
-                'model_type'   => 'sector',
-                'model_id'     => null,
-                'action'       => 'create',
-                'payload'      => ['name' => $data['name'], 'is_active' => true],
-                'original'     => null,
-                'requested_by' => Auth::id(),
-                'status'       => 'pending',
-            ]);
-            return response()->json([
-                'pending' => true,
-                'message' => 'تم إرسال طلب إضافة القطاع "' . $data['name'] . '" — بانتظار موافقة المسؤول.',
-            ]);
-        }
 
         $sector = Sector::create(['name' => $data['name'], 'is_active' => true]);
         ActivityLogger::log('created', "إضافة قطاع: {$data['name']}");
@@ -292,8 +279,19 @@ class SectorController extends Controller
             ->pluck('iban')->flip()->toArray();
 
         $allSectors             = Sector::active()->orderBy('name')->get();
-        $sectorRegions          = $sector->regions()->withCount('members')->orderBy('name')->get();
-        $availableRegions       = Region::whereNull('sector_id')->orderBy('name')->get();
+        // عدد كل منطقة = مستفيدو هذا القطاع فيها، كما تعرضهم القائمة عند الضغط عليها
+        $countSectorMembers     = ['members' => fn ($q) => $q->where('sector_id', $sector->id)];
+        $sectorRegions          = $sector->regions()->withCount($countSectorMembers)->orderBy('name')->get();
+        // مستفيدو القطاع في مناطق غير مرتبطة به (منطقة بلا قطاع اختير قطاعها يدوياً) — ليمكن فلترتهم أيضاً
+        $otherRegions           = Region::whereIn('id', Member::where('sector_id', $sector->id)->whereNotNull('region_id')->select('region_id'))
+                                        ->where(fn ($q) => $q->whereNull('sector_id')->orWhere('sector_id', '!=', $sector->id))
+                                        ->withCount($countSectorMembers)->orderBy('name')->get();
+        $filterRegions          = $sectorRegions->concat($otherRegions);
+        // غير المرتبطة أولاً، ثم مناطق القطاعات الأخرى (إضافتها تنقلها إلى هذا القطاع)
+        $availableRegions       = Region::active()
+                                        ->where(fn ($q) => $q->whereNull('sector_id')->orWhere('sector_id', '!=', $sector->id))
+                                        ->with('sector:id,name')
+                                        ->orderByRaw('sector_id IS NOT NULL')->orderBy('name')->get();
         $verificationStatuses   = VerificationStatus::active()->orderBy('name')->get();
         $finalStatuses          = FinalStatus::active()->orderBy('name')->get();
         $maritalStatusList      = MaritalStatus::active()->orderBy('id')->get();
@@ -326,7 +324,7 @@ class SectorController extends Controller
 
         return view('sectors.show', compact(
             'sector', 'members', 'finalStatusList', 'duplicateIbans', 'allSectors',
-            'sectorRegions', 'availableRegions',
+            'sectorRegions', 'filterRegions', 'availableRegions',
             'verificationStatuses', 'finalStatuses',
             'maritalStatusList', 'associationList', 'housingStatusList',
             'fieldVisitStatuses', 'houseTypes', 'houseConditions',
@@ -349,29 +347,35 @@ class SectorController extends Controller
     {
         $this->adminOnly();
 
-        $regionIds = array_filter((array) $request->input('region_ids', []));
+        $data = $request->validate([
+            'region_ids'   => 'nullable|array',
+            'region_ids.*' => 'integer|exists:regions,id',
+        ]);
 
-        // Detach regions currently belonging to this sector that are not in the new list
-        Region::where('sector_id', $sector->id)
-              ->whereNotIn('id', $regionIds)
-              ->update(['sector_id' => null]);
+        $newIds     = array_values(array_unique(array_map('intval', $data['region_ids'] ?? [])));
+        $currentIds = $sector->regions()->pluck('id')->all();
+        $removed    = array_values(array_diff($currentIds, $newIds));
+        $added      = array_values(array_diff($newIds, $currentIds));
 
-        // Attach new regions (only unassigned or already in this sector)
-        if (!empty($regionIds)) {
-            Region::whereIn('id', $regionIds)
-                  ->where(fn($q) => $q->whereNull('sector_id')->orWhere('sector_id', $sector->id))
-                  ->update(['sector_id' => $sector->id]);
+        if (! $removed && ! $added) {
+            return redirect()->route('sectors.show', $sector)->with('success', 'لم تتغيّر مناطق القطاع.');
         }
 
-        ActivityLogger::log('updated', "تحديث مناطق القطاع: {$sector->name}");
-        return redirect()->route('sectors.show', $sector)->with('success', 'تم تحديث مناطق القطاع بنجاح.');
+        // المنطقة المضافة من قطاع آخر تنتقل إلى هذا القطاع، ومستفيدو المناطق المضافة والمزالة يتبعون قطاع منطقتهم
+        $movedFrom = Region::whereIn('id', $added)->whereNotNull('sector_id')->count();
+        $members   = DB::transaction(fn () => Region::assignToSector($removed, null) + Region::assignToSector($added, $sector->id));
+
+        $summary = 'أُضيفت ' . count($added) . ' منطقة' . ($movedFrom ? " (منها {$movedFrom} من قطاعات أخرى)" : '')
+                 . ' وأُزيلت ' . count($removed) . "، وتغيّر قطاع {$members} مستفيد تبعاً لمناطقهم";
+        ActivityLogger::log('updated', "تحديث مناطق القطاع: {$sector->name} — {$summary}");
+
+        return redirect()->route('sectors.show', $sector)->with('success', "تم تحديث مناطق القطاع: {$summary}.");
     }
 
     public function exportSingle(Request $request, Sector $sector)
     {
         $this->adminOnly();
-        $query = $this->buildMembersQuery($request, $sector)
-            ->orderByRaw('CAST(dossier_number AS UNSIGNED) ASC');
+        $query = $this->buildMembersQuery($request, $sector); // مرتّب برقم الإضبارة
         $filename = $sector->name . '_' . now()->format('Y-m-d') . '.xlsx';
         return Excel::download(new MembersExport($query), $filename);
     }
@@ -404,9 +408,11 @@ class SectorController extends Controller
     public function destroy(Sector $sector)
     {
         $this->adminOnly();
-        $name = $sector->name;
-        $sector->delete();
-        ActivityLogger::log('deleted', "حذف قطاع: {$name}");
+        $name    = $sector->name;
+        $members = $sector->members()->count();
+        $regions = $sector->regions()->count();
+        $sector->delete(); // المستفيدون والمناطق يبقون بلا قطاع (nullOnDelete)
+        ActivityLogger::log('deleted', "حذف قطاع: {$name} — أصبح {$members} مستفيد و{$regions} منطقة بلا قطاع");
         return redirect()->route('sectors.index')->with('success', 'تم حذف القطاع.');
     }
 }

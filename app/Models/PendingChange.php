@@ -91,7 +91,8 @@ class PendingChange extends Model
         $now  = now()->toDateTimeString();
         $rows = [];
 
-        foreach ($query->cursor() as $member) {
+        // lazy() لا cursor(): cursor لا يحمّل العلاقات (scores، latestFieldVisit)، فكانت المعاينة تُحسب بدونها
+        foreach ($query->lazy(500) as $member) {
             [$before, $after] = self::buildSnapshots($member, $action, $payload);
             $rows[] = [
                 'pending_change_id' => $this->id,
@@ -142,21 +143,18 @@ class PendingChange extends Model
                 return [$before, $fields];
 
             case 'bulk_score_addition':
-                $addition  = (int)($payload['score_addition'] ?? 0);
-                $deduction = (int)($scores?->score_deduction ?? 0);
-                $newTotal  = max(0, $rawScore + $addition - $deduction);
-                return [
-                    ['score' => (int)$member->score, 'score_addition' => (int)($scores?->score_addition ?? 0)],
-                    ['score' => $newTotal,            'score_addition' => $addition],
-                ];
-
             case 'bulk_score_deduction':
-                $deduction = (int)($payload['score_deduction'] ?? 0);
-                $addition  = (int)($scores?->score_addition ?? 0);
+                // بنفس قاعدة التطبيق: «تعيين» يضع القيمة، وغيره يضيفها فوق الموجود
+                $column    = $action === 'bulk_score_addition' ? 'score_addition' : 'score_deduction';
+                $requested = (int)($payload[$column] ?? 0);
+                $old       = (int)($scores?->{$column} ?? 0);
+                $new       = \App\Services\BulkScoreAdjuster::isSetRequest($payload) ? $requested : $old + $requested;
+                $addition  = $column === 'score_addition'  ? $new : (int)($scores?->score_addition ?? 0);
+                $deduction = $column === 'score_deduction' ? $new : (int)($scores?->score_deduction ?? 0);
                 $newTotal  = max(0, $rawScore + $addition - $deduction);
                 return [
-                    ['score' => (int)$member->score, 'score_deduction' => (int)($scores?->score_deduction ?? 0)],
-                    ['score' => $newTotal,            'score_deduction' => $deduction],
+                    ['score' => (int)$member->score, $column => $old],
+                    ['score' => $newTotal,            $column => $new],
                 ];
 
             case 'bulk_score_equalize':
@@ -457,82 +455,31 @@ class PendingChange extends Model
         }
     }
 
+    // طلب «إضافة وانقاص النقاط» يُضاف فوق الموجود، وطلب «تعيين» من تعديلات النقاط يصبح هو القيمة —
+    // بالخدمة نفسها التي يستعملها المسؤول، فلا تختلف النتيجة بين التطبيق المباشر والموافقة على الطلب
     private function applyBulkScoreDeduction(): void
     {
-        $p         = $this->payload ?? [];
-        $deduction = (int) ($p['score_deduction'] ?? 0);
-        $reason    = $p['score_deduction_reason'] ?? null;
-        $ids       = $p['member_ids'] ?? [];
-
-        if (empty($ids)) return;
-
-        foreach ($ids as $memberId) {
-            $member = Member::find($memberId);
-            if (!$member) continue;
-
-            $scores = $member->scores ?? new MemberScore(['member_id' => $memberId]);
-
-            $rawScore = ($scores->work_score            ?? 0)
-                      + ($scores->housing_score          ?? 0)
-                      + ($scores->dependents_score       ?? 0)
-                      + ($scores->dependent_status_score ?? 0)
-                      + ($scores->illness_score          ?? 0)
-                      + ($scores->special_cases_score    ?? 0);
-
-            $addition   = (int)($scores->score_addition ?? 0);
-            $totalScore = max(0, $rawScore + $addition - $deduction);
-
-            $scores->fill([
-                'member_id'              => $memberId,
-                'score_deduction'        => $deduction,
-                'score_deduction_reason' => $reason,
-                'total_score'            => $totalScore,
-            ])->save();
-
-            $member->update([
-                'score'            => $totalScore,
-                'estimated_amount' => $totalScore * 500,
-            ]);
-        }
+        $this->applyBulkScore('deduction');
     }
 
     private function applyBulkScoreAddition(): void
     {
-        $p        = $this->payload ?? [];
-        $addition = (int) ($p['score_addition'] ?? 0);
-        $reason   = $p['score_addition_reason'] ?? null;
-        $ids      = $p['member_ids'] ?? [];
+        $this->applyBulkScore('addition');
+    }
 
+    private function applyBulkScore(string $kind): void
+    {
+        $p   = $this->payload ?? [];
+        $ids = $p['member_ids'] ?? [];
         if (empty($ids)) return;
 
-        foreach ($ids as $memberId) {
-            $member = Member::find($memberId);
-            if (!$member) continue;
-
-            $scores = $member->scores ?? new MemberScore(['member_id' => $memberId]);
-
-            $rawScore = ($scores->work_score            ?? 0)
-                      + ($scores->housing_score          ?? 0)
-                      + ($scores->dependents_score       ?? 0)
-                      + ($scores->dependent_status_score ?? 0)
-                      + ($scores->illness_score          ?? 0)
-                      + ($scores->special_cases_score    ?? 0);
-
-            $deduction  = (int)($scores->score_deduction ?? 0);
-            $totalScore = max(0, $rawScore + $addition - $deduction);
-
-            $scores->fill([
-                'member_id'             => $memberId,
-                'score_addition'        => $addition,
-                'score_addition_reason' => $reason,
-                'total_score'           => $totalScore,
-            ])->save();
-
-            $member->update([
-                'score'            => $totalScore,
-                'estimated_amount' => $totalScore * 500,
-            ]);
-        }
+        \App\Services\BulkScoreAdjuster::apply(
+            $ids,
+            $kind,
+            (int) ($p["score_{$kind}"] ?? 0),
+            $p["score_{$kind}_reason"] ?? null,
+            \App\Services\BulkScoreAdjuster::isSetRequest($p)
+        );
     }
 
     private function applyBulkScoreEqualize(): void

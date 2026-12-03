@@ -79,6 +79,11 @@
                                 @if(!$region->is_active)
                                     <span class="text-xs text-gray-400 bg-gray-100 rounded-full px-2 py-0.5">معطّل</span>
                                 @endif
+                                @if($region->sector)
+                                    <span class="text-xs text-indigo-600 bg-indigo-50 rounded-full px-2 py-0.5">{{ $region->sector->name }}</span>
+                                @else
+                                    <span class="text-xs text-amber-600 bg-amber-50 rounded-full px-2 py-0.5">بدون قطاع</span>
+                                @endif
                             </div>
                             <span class="text-xs text-gray-400">{{ number_format($region->members_count) }} مستفيد</span>
                         </div>
@@ -87,8 +92,12 @@
                                     class="p-2 rounded-xl text-teal-400 hover:text-teal-600 hover:bg-teal-50 transition-colors">
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                             </button>
+                            @php
+                                $deleteMessage = "حذف المنطقة: {$region->name}؟"
+                                    . ($region->members_count ? "\nسيصبح " . number_format($region->members_count) . ' مستفيد بلا منطقة.' : '');
+                            @endphp
                             <form method="POST" action="{{ route('regions.destroy', $region) }}"
-                                  onsubmit="return confirm('حذف المنطقة: {{ $region->name }}؟')">
+                                  onsubmit="return confirm(@js($deleteMessage))">
                                 @csrf @method('DELETE')
                                 <button type="submit" class="p-2 rounded-xl text-red-400 hover:text-red-600 hover:bg-red-50 transition-colors">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
@@ -107,6 +116,19 @@
                                     <input type="text" name="name" value="{{ $region->name }}"
                                            class="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-teal-400 focus:border-teal-400">
                                 </div>
+                                @if($sectors->isNotEmpty())
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">القطاع</label>
+                                    <select name="sector_id"
+                                            class="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm bg-white focus:ring-2 focus:ring-teal-400 focus:border-teal-400">
+                                        <option value="">— بدون قطاع —</option>
+                                        @foreach($sectors as $s)
+                                            <option value="{{ $s->id }}" @selected($region->sector_id == $s->id)>{{ $s->name }}{{ $s->is_active ? '' : ' (معطّل)' }}</option>
+                                        @endforeach
+                                    </select>
+                                    <p class="text-xs text-gray-400 mt-1">مستفيدو المنطقة ({{ number_format($region->members_count) }}) يتبعون قطاعها عند تغييره.</p>
+                                </div>
+                                @endif
                                 <label class="flex items-center gap-2 cursor-pointer select-none">
                                     <input type="checkbox" name="is_active" value="1" {{ $region->is_active ? 'checked' : '' }}
                                            class="w-4 h-4 rounded border-gray-300 text-teal-600 focus:ring-teal-400">

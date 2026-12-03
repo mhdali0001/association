@@ -233,6 +233,7 @@
             <div class="bg-red-50 rounded-xl px-3 py-2.5 border border-red-100">
                 <p class="text-xs text-gray-400 mb-0.5">مقدار الانقاص</p>
                 <p class="text-sm font-bold text-red-700">{{ $payload['score_deduction'] ?? 0 }} نقطة</p>
+                <p class="text-xs text-gray-400 mt-0.5">{{ \App\Services\BulkScoreAdjuster::isSetRequest($payload) ? 'تعيين: تصبح هذه قيمة الانقاص' : 'تُضاف إلى الانقاص الحالي' }}</p>
             </div>
             <div class="bg-red-50 rounded-xl px-3 py-2.5 border border-red-100">
                 <p class="text-xs text-gray-400 mb-0.5">عدد الأعضاء</p>
@@ -262,6 +263,7 @@
             <div class="bg-emerald-50 rounded-xl px-3 py-2.5 border border-emerald-100">
                 <p class="text-xs text-gray-400 mb-0.5">مقدار الإضافة</p>
                 <p class="text-sm font-bold text-emerald-700">{{ $payload['score_addition'] ?? 0 }} نقطة</p>
+                <p class="text-xs text-gray-400 mt-0.5">{{ \App\Services\BulkScoreAdjuster::isSetRequest($payload) ? 'تعيين: تصبح هذه قيمة الإضافة' : 'تُضاف إلى الإضافة الحالية' }}</p>
             </div>
             <div class="bg-emerald-50 rounded-xl px-3 py-2.5 border border-emerald-100">
                 <p class="text-xs text-gray-400 mb-0.5">عدد الأعضاء</p>

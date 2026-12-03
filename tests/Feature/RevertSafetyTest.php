@@ -30,10 +30,18 @@ beforeEach(function () {
         $table->string('phone')->nullable();
         $table->text('notes')->nullable();
         $table->unsignedBigInteger('region_id')->nullable();
+        $table->unsignedBigInteger('sector_id')->nullable();
         $table->unsignedBigInteger('final_status_id')->nullable();
         $table->integer('score')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
         $table->integer('payments_count')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('regions', function (Blueprint $table) { // the member's sector follows its region
+        $table->id();
+        $table->string('name');
+        $table->boolean('is_active')->default(true);
+        $table->unsignedBigInteger('sector_id')->nullable();
         $table->timestamps();
     });
     Schema::create('member_scores', function (Blueprint $table) {

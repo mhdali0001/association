@@ -28,10 +28,18 @@ beforeEach(function () {
         $table->id();
         $table->string('full_name');
         $table->unsignedBigInteger('region_id')->nullable();
+        $table->unsignedBigInteger('sector_id')->nullable();
         $table->unsignedBigInteger('final_status_id')->nullable();
         $table->integer('score')->nullable();
         $table->decimal('estimated_amount', 12, 2)->nullable();
         $table->text('notes')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('regions', function (Blueprint $table) { // the member's sector follows its region
+        $table->id();
+        $table->string('name');
+        $table->boolean('is_active')->default(true);
+        $table->unsignedBigInteger('sector_id')->nullable();
         $table->timestamps();
     });
     Schema::create('member_scores', function (Blueprint $table) {
@@ -533,4 +541,17 @@ it('a recorded real visit clears the «لازم زيارة» label', function ()
 
     expect(FieldVisit::clearLabelsFor($m->id))->toBe(1)
         ->and($m->labelVisits()->count())->toBe(0)->and($m->fieldVisits()->count())->toBe(1);
+});
+
+it('moves the sector with the region and restores both on undo', function () {
+    $douma = \App\Models\Region::create(['name' => 'دوما', 'sector_id' => 3]);
+    $rokn  = \App\Models\Region::create(['name' => 'ركن دين', 'sector_id' => 7]);
+    $m = Member::create(['full_name' => 'أ', 'region_id' => $douma->id]);
+    expect($m->fresh()->sector_id)->toBe(3);
+
+    bulkEdit([$m->id], ['region_id' => $rokn->id])->assertRedirect();
+    expect($m->fresh()->region_id)->toBe($rokn->id)->and($m->fresh()->sector_id)->toBe(7);
+
+    undo(BulkRevertSession::sole())->assertOk()->assertJson(['success' => true, 'restored' => 1]);
+    expect($m->fresh()->region_id)->toBe($douma->id)->and($m->fresh()->sector_id)->toBe(3);
 });

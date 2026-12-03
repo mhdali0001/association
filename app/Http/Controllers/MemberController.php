@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\BulkMemberUpdater;
 use App\Services\BulkRevertService;
+use App\Services\BulkScoreAdjuster;
 use App\Services\MemberEditReverter;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
@@ -294,7 +295,7 @@ class MemberController extends Controller
         $totalCount       = (clone $base)->count();
         $withAmount       = (clone $base)->whereNotNull('estimated_amount')->where('estimated_amount', '>', 0)->count();
         $totalAmount      = (clone $base)->sum('estimated_amount');
-        $withFinalAmount  = (clone $base)->whereHas('fieldVisits', fn($q) => $q->whereNotNull('estimated_amount'))->count();
+        $withFinalAmount  = (clone $base)->whereRaw(Member::finalAmountSql() . ' > 0')->count();
         $totalFinalAmount = (clone $base)
             ->select(DB::raw('SUM(' . Member::finalAmountSql() . ') as total'))
             ->value('total') ?? 0;
@@ -376,156 +377,95 @@ class MemberController extends Controller
 
     public function bulkAmountApply(Request $request)
     {
-        $request->validate([
-            'score_deduction'        => 'nullable|integer|min:0',
-            'score_deduction_reason' => 'nullable|string|max:1000',
-            'score_addition'         => 'nullable|integer|min:0',
-            'score_addition_reason'  => 'nullable|string|max:1000',
-            'apply_to'               => 'required|in:selected,filtered',
-            'member_ids'             => 'array',
+        $isAdd  = $request->input('ba_mode') === 'add';
+        $field  = $isAdd ? 'score_addition' : 'score_deduction';
+        $data   = validator($request->all(), [
+            'ba_mode'      => 'required|in:add,deduct',
+            $field         => 'required|integer|min:1|max:1000',
+            "{$field}_reason" => 'nullable|string|max:' . BulkScoreAdjuster::REASON_MAX,
+            'apply_to'     => 'required|in:selected,filtered',
+            'member_ids'   => 'array',
+            'member_ids.*' => 'integer',
+        ], [
+            "{$field}.required" => 'يرجى إدخال عدد النقاط.',
+            "{$field}.min"      => 'عدد النقاط يجب أن يكون 1 على الأقل.',
+            "{$field}.max"      => 'عدد النقاط كبير جداً (الحد 1000).',
+            "{$field}_reason.max" => 'السبب طويل جداً (الحد ' . BulkScoreAdjuster::REASON_MAX . ' حرفاً).',
         ]);
+        if ($data->fails()) {
+            return back()->with('error', $data->errors()->first());
+        }
 
-        $mode      = $request->get('ba_mode', 'deduct');
-        $isAdd     = $mode === 'add';
-        $applyTo   = $request->apply_to;
-
-        $query = $applyTo === 'selected'
+        $points = (int) $request->input($field);
+        $reason = trim((string) $request->input("{$field}_reason")) ?: null;
+        $query  = $request->apply_to === 'selected'
             ? Member::whereIn('id', $request->input('member_ids', []))
             : $this->buildBulkAmountQuery($request);
 
-        $count = $query->count();
+        $ids   = $query->pluck('id')->all();
+        $count = count($ids);
         if ($count === 0) {
             return back()->with('error', 'لم يتم تحديد أي أعضاء.');
         }
 
-        if ($isAdd) {
-            $addition = (int) $request->score_addition;
-            $reason   = $request->score_addition_reason ?: null;
-            $label    = "إضافة {$addition} نقطة لـ {$count} عضو";
-            if ($reason) $label .= " — السبب: {$reason}";
-
-            if (!$this->isAdmin()) {
-                $memberIds = $query->pluck('id')->all();
-                PendingChange::createWithSnapshots([
-                    'model_type'   => 'member',
-                    'model_id'     => null,
-                    'action'       => 'bulk_score_addition',
-                    'payload'      => [
-                        'score_addition'        => $addition,
-                        'score_addition_reason' => $reason,
-                        'member_ids'            => $memberIds,
-                        'count'                 => $count,
-                        'label'                 => $label,
-                    ],
-                    'original'     => null,
-                    'requested_by' => Auth::id(),
-                    'status'       => 'pending',
-                ], $memberIds);
-                return back()->with('success', "تم إرسال طلب إضافة النقاط ({$label}) وهو بانتظار موافقة المسؤول.");
-            }
-
-            $ids = $query->pluck('id')->all();
-            BulkRevertService::run($ids, 'score_addition', "إضافة جماعية للنقاط: {$label}",
-                fn () => $this->applyBulkScoreAdditionToIds($ids, $addition, $reason));
-            ActivityLogger::log('updated', "إضافة جماعية للنقاط: {$label}");
-            return back()->with('success', "تم تطبيق إضافة النقاط بنجاح: {$label}.");
-        }
-
-        $deduction = (int) $request->score_deduction;
-        $reason    = $request->score_deduction_reason ?: null;
-        $label     = "انقاص {$deduction} نقطة من {$count} عضو";
+        $verb    = $isAdd ? 'إضافة' : 'انقاص';
+        $opTitle = $isAdd ? 'إضافة جماعية للنقاط' : 'انقاص جماعي للنقاط';
+        $label   = $isAdd ? "إضافة {$points} نقطة لـ {$count} عضو" : "انقاص {$points} نقطة من {$count} عضو";
         if ($reason) $label .= " — السبب: {$reason}";
 
         if (!$this->isAdmin()) {
-            $memberIds = $query->pluck('id')->all();
             PendingChange::createWithSnapshots([
                 'model_type'   => 'member',
                 'model_id'     => null,
-                'action'       => 'bulk_score_deduction',
+                'action'       => $isAdd ? 'bulk_score_addition' : 'bulk_score_deduction',
                 'payload'      => [
-                    'score_deduction'        => $deduction,
-                    'score_deduction_reason' => $reason,
-                    'member_ids'             => $memberIds,
-                    'count'                  => $count,
-                    'label'                  => $label,
+                    $field             => $points,
+                    "{$field}_reason"  => $reason,
+                    'mode'             => 'add', // فوق الموجود، لا «تعيين»
+                    'member_ids'       => $ids,
+                    'count'            => $count,
+                    'label'            => $label,
                 ],
                 'original'     => null,
                 'requested_by' => Auth::id(),
                 'status'       => 'pending',
-            ], $memberIds);
-            return back()->with('success', "تم إرسال طلب انقاص النقاط ({$label}) وهو بانتظار موافقة المسؤول.");
+            ], $ids);
+            return back()->with('success', "تم إرسال طلب {$verb} النقاط ({$label}) وهو بانتظار موافقة المسؤول.");
         }
 
-        $ids = $query->pluck('id')->all();
-        BulkRevertService::run($ids, 'score_deduction', "انقاص جماعي للنقاط: {$label}",
-            fn () => $this->applyBulkScoreDeductionToIds($ids, $deduction, $reason));
-        ActivityLogger::log('updated', "انقاص جماعي للنقاط: {$label}");
-        return back()->with('success', "تم تطبيق انقاص النقاط بنجاح: {$label}.");
-    }
-
-    private function applyBulkScoreAdditionToIds(array $ids, int $addition, ?string $reason): void
-    {
-        foreach ($ids as $memberId) {
-            $member = Member::find($memberId);
-            if (!$member) continue;
-
-            $scores = $member->scores ?? new MemberScore(['member_id' => $memberId]);
-
-            $rawScore = ($scores->work_score            ?? 0)
-                      + ($scores->housing_score          ?? 0)
-                      + ($scores->dependents_score       ?? 0)
-                      + ($scores->dependent_status_score ?? 0)
-                      + ($scores->illness_score          ?? 0)
-                      + ($scores->special_cases_score    ?? 0);
-
-            $deduction    = (int)($scores->score_deduction ?? 0);
-            $newAddition  = (int)($scores->score_addition ?? 0) + $addition;
-            $totalScore   = max(0, $rawScore + $newAddition - $deduction);
-
-            $scores->fill([
-                'member_id'             => $memberId,
-                'score_addition'        => $newAddition,
-                'score_addition_reason' => $reason,
-                'total_score'           => $totalScore,
-            ])->save();
-
-            $member->update([
-                'score'            => $totalScore,
-                'estimated_amount' => $totalScore * 500,
-            ]);
+        // ضغطتان متتاليتان (أو مسؤولان معاً) لا تطبّقان العملية مرتين
+        $lock = $this->bulkPointsLock();
+        if ($lock === false) {
+            return back()->with('error', 'هناك عملية نقاط جارية الآن. انتظر حتى تنتهي ثم تحقق من النتيجة قبل إعادة المحاولة.');
         }
+
+        try {
+            $result = [];
+            BulkRevertService::run($ids, $field, "{$opTitle}: {$label}",
+                function () use ($ids, $isAdd, $points, $reason, &$result) {
+                    $result = BulkScoreAdjuster::apply($ids, $isAdd ? 'addition' : 'deduction', $points, $reason);
+                });
+        } finally {
+            $lock?->release();
+        }
+
+        ActivityLogger::log('updated', "{$opTitle}: {$label}");
+        $message = "تم تطبيق {$verb} النقاط بنجاح: {$label}.";
+        if (($result['clamped'] ?? 0) > 0) {
+            $message .= " ملاحظة: {$result['clamped']} عضو وصلت نقاطهم إلى الصفر، فلم يُنقص منهم كامل المطلوب.";
+        }
+        return back()->with('success', $message);
     }
 
-    private function applyBulkScoreDeductionToIds(array $ids, int $deduction, ?string $reason): void
+    /** قفل عمليات النقاط الجماعية؛ false = عملية أخرى جارية، null = المخزن لا يدعم الأقفال (نكمل بدونه). */
+    private function bulkPointsLock(): \Illuminate\Contracts\Cache\Lock|false|null
     {
-        foreach ($ids as $memberId) {
-            $member = Member::find($memberId);
-            if (!$member) continue;
-
-            $scores = $member->scores ?? new MemberScore(['member_id' => $memberId]);
-
-            $rawScore = ($scores->work_score            ?? 0)
-                      + ($scores->housing_score          ?? 0)
-                      + ($scores->dependents_score       ?? 0)
-                      + ($scores->dependent_status_score ?? 0)
-                      + ($scores->illness_score          ?? 0)
-                      + ($scores->special_cases_score    ?? 0);
-
-            $addition     = (int)($scores->score_addition ?? 0);
-            $newDeduction = (int)($scores->score_deduction ?? 0) + $deduction;
-            $totalScore   = max(0, $rawScore + $addition - $newDeduction);
-
-            $scores->fill([
-                'member_id'              => $memberId,
-                'score_deduction'        => $newDeduction,
-                'score_deduction_reason' => $reason,
-                'total_score'            => $totalScore,
-            ])->save();
-
-            $member->update([
-                'score'            => $totalScore,
-                'estimated_amount' => $totalScore * 500,
-            ]);
+        try {
+            $lock = \Illuminate\Support\Facades\Cache::lock('bulk-points-apply', 300);
+            return $lock->get() ? $lock : false;
+        } catch (\Throwable $e) {
+            report($e);
+            return null;
         }
     }
 
@@ -1298,8 +1238,19 @@ class MemberController extends Controller
 
     public function updateSector(Request $request, Member $member)
     {
+        // كما في نموذج المستفيد: غير المسؤول لا يعدّل القطاع — يُحدَّد من المنطقة
+        abort_if(! $this->isAdmin(), 403, 'تعديل القطاع مخصص للمسؤولين فقط — يُحدَّد القطاع تلقائياً من المنطقة.');
+
         $request->validate(['sector_id' => 'nullable|exists:sectors,id']);
         $newSectorId = $request->input('sector_id') ?: null;
+
+        // القطاع يتبع المنطقة: منطقة مرتبطة بقطاع تحدد قطاع المستفيد
+        if ($regionSector = $member->region?->sector) {
+            return redirect()->route('members.show', $member)->with('error',
+                "قطاع المستفيد يتبع منطقته «{$member->region->name}» التابعة لقطاع «{$regionSector->name}». "
+                . 'لتغييره غيّر منطقته، أو انقل المنطقة إلى قطاع آخر من صفحة القطاعات.');
+        }
+
         $member->update(['sector_id' => $newSectorId]);
         ActivityLogger::log('updated', "تعديل قطاع المستفيد: {$member->full_name}", $member);
         return redirect()->route('members.show', $member)->with('success', 'تم تحديث القطاع بنجاح.');
@@ -2046,6 +1997,9 @@ class MemberController extends Controller
             if ($result['clamped']) {
                 $message .= " ملاحظة: {$result['clamped']} منهم مبلغ جولتهم الأخيرة أكبر من المبلغ النهائي المطلوب، فوُضع مبلغهم المقدر 0 وبقي مبلغهم النهائي أعلى من المطلوب.";
             }
+            if ($result['sector_locked'] ?? 0) {
+                $message .= " ولم يتغيّر قطاع {$result['sector_locked']} منهم لأن منطقتهم مرتبطة بقطاع — القطاع يتبع المنطقة، فلنقلهم انقل منطقتهم من صفحة القطاعات.";
+            }
             return redirect()->route('members.index')->with('success', $message);
         }
 
@@ -2194,14 +2148,14 @@ class MemberController extends Controller
             'member_ids'   => 'required|array|min:1',
             'member_ids.*' => 'integer|exists:members,id',
             'mode'         => 'required|in:deduction,addition',
-            'amount'       => 'required|integer|min:0',
-            'reason'       => 'nullable|string|max:1000',
+            'amount'       => 'required|integer|min:0|max:1000',
+            'reason'       => 'nullable|string|max:' . BulkScoreAdjuster::REASON_MAX,
         ]);
 
         $ids    = $request->input('member_ids');
         $mode   = $request->input('mode');
         $amount = (int) $request->input('amount');
-        $reason = $request->input('reason') ?: null;
+        $reason = trim((string) $request->input('reason')) ?: null;
         $count  = count($ids);
 
         $modeLabel = $mode === 'addition' ? 'إضافة' : 'انقاص';
@@ -2210,9 +2164,10 @@ class MemberController extends Controller
 
         if (!$this->isAdmin()) {
             $action  = $mode === 'addition' ? 'bulk_score_addition' : 'bulk_score_deduction';
+            // mode = set: تصبح الإضافة أو الانقاص هي هذه القيمة، كما يقول زر «تعيين»
             $payload = $mode === 'addition'
-                ? ['score_addition'   => $amount, 'score_addition_reason'  => $reason, 'member_ids' => $ids, 'count' => $count, 'label' => $label]
-                : ['score_deduction'  => $amount, 'score_deduction_reason' => $reason, 'member_ids' => $ids, 'count' => $count, 'label' => $label];
+                ? ['score_addition'   => $amount, 'score_addition_reason'  => $reason, 'mode' => 'set', 'member_ids' => $ids, 'count' => $count, 'label' => $label]
+                : ['score_deduction'  => $amount, 'score_deduction_reason' => $reason, 'mode' => 'set', 'member_ids' => $ids, 'count' => $count, 'label' => $label];
 
             PendingChange::createWithSnapshots([
                 'model_type'   => 'member',
@@ -2229,9 +2184,8 @@ class MemberController extends Controller
         }
 
         $opType = $mode === 'addition' ? 'score_addition' : 'score_deduction';
-        BulkRevertService::run($ids, $opType, "تعيين جماعي للنقاط: {$label}", fn () => $mode === 'addition'
-            ? $this->applyBulkScoreAdditionToIds($ids, $amount, $reason)
-            : $this->applyBulkScoreDeductionToIds($ids, $amount, $reason));
+        BulkRevertService::run($ids, $opType, "تعيين جماعي للنقاط: {$label}",
+            fn () => BulkScoreAdjuster::apply($ids, $mode, $amount, $reason, set: true));
 
         ActivityLogger::log('updated', "تعيين جماعي للنقاط: {$label}");
         $tab = $mode === 'addition' ? 'additions' : 'deductions';
