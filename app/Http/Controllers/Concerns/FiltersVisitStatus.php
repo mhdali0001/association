@@ -6,7 +6,7 @@ namespace App\Http\Controllers\Concerns;
 trait FiltersVisitStatus
 {
     /**
-     * فلتر حالة الجولة. «بدون جولة ميدانية» = لا جولة حقيقية (فمن عليه «لازم زيارة» فقط يظهر فيه)،
+     * فلتر حالة الجولة. «بدون جولة ميدانية» = لا جولة حقيقية ولا ليبل (من عليه «لازم زيارة» لا يظهر فيه، وله خياره)،
      * وحالات الليبل (مثل «لازم زيارة») تُطابق الليبلات، وباقي الحالات وفلاتر الجولة تُطابق الجولات الحقيقية.
      *
      * @param \Closure $applyFvFilters fn ($visitQuery, array $statusIds) — فلاتر الجولة الحقيقية
@@ -19,7 +19,7 @@ trait FiltersVisitStatus
 
         $conditions = [];
         if (in_array('none', $statusIds, true)) {
-            $conditions[] = fn ($q) => $q->doesntHave('fieldVisits');
+            $conditions[] = fn ($q) => $q->doesntHave('fieldVisits')->doesntHave('labelVisits');
         }
         // الجولات الحقيقية: بالحالات المختارة منها، أو بفلاتر الجولة وحدها إن لم تُختر أي حالة.
         // (اختيار «لازم زيارة» وحده مع زائر/مدخل/تاريخ لا يجلب كل من له جولة حقيقية بذلك الفلتر)

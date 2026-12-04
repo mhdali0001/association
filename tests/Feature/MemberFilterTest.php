@@ -100,7 +100,7 @@ it('finds names whatever the spelling: hamza, taa marbuta, alef maqsura, diacrit
         ->and($search('سعيد'))->toBe(0);
 });
 
-it('treats «لازم زيارة» as a label: «بدون جولة» includes them, the status filter finds them, visit counts ignore them', function () {
+it('treats «لازم زيارة» as a label: «بدون جولة» excludes them, the status filter finds them, visit counts ignore them', function () {
     Schema::create('field_visit_statuses', function (Blueprint $table) {
         $table->id();
         $table->string('name');
@@ -116,9 +116,9 @@ it('treats «لازم زيارة» as a label: «بدون جولة» includes th
     // from beforeEach: «زارتها جولة» (a visit), «بلا جولة» and «حالة نهائية أخرى» (no visit)
 
     expect(exportCount('field_visit_status_id[]=10'))->toBe(2)
-        ->and(exportCount('field_visit_status_id[]=none'))->toBe(3)              // بلا جولة، حالة نهائية أخرى، ليبل فقط
+        ->and(exportCount('field_visit_status_id[]=none'))->toBe(2)              // بلا جولة، حالة نهائية أخرى (لا «ليبل فقط»)
         ->and(exportCount('field_visit_status_id[]=1'))->toBe(1)
-        ->and(exportCount('field_visit_status_id[]=none&field_visit_status_id[]=10'))->toBe(4)
+        ->and(exportCount('field_visit_status_id[]=none&field_visit_status_id[]=10'))->toBe(4)   // الاثنان معاً: كل من ليس له جولة حقيقية
         ->and(exportCount('fv_count=1'))->toBe(2)                                 // زارتها جولة، زيارة وليبل
         ->and(exportCount('fv_count=0'))->toBe(3);
 });
